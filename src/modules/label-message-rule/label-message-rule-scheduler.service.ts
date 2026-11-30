@@ -26,7 +26,23 @@ export class LabelMessageRuleSchedulerService {
     private readonly businessDays: BusinessDaysService,
   ) {}
 
-  @Cron('30 9 * * *', { timeZone: 'Europe/Madrid' })
+  // Bug reportado por el usuario, 30/nov/2026: el cron corria TODOS los
+  // dias (sin restriccion de dia de semana), a diferencia de sus
+  // hermanos ReengagementScheduler/RepetitionReminderScheduler (ambos
+  // '* * 1-5'). El conteo de "dias en etiqueta" ya usaba dias habiles
+  // (BusinessDaysService.isBusinessDaysDue), pero isBusinessDaysDue()
+  // devuelve true de forma PERMANENTE una vez alcanzado el umbral -- no
+  // vuelve a false el fin de semana. Entonces una asignacion que recien
+  // se volvia candidata (filtro SQL por dias calendario) un viernes
+  // despues de la corrida de las 9:30, o que por cualquier motivo no se
+  // proceso ese viernes, quedaba pendiente y la SIGUIENTE corrida (sabado
+  // o domingo, porque el cron si corria esos dias) la encolaba y
+  // disparaba el envio real por WhatsApp en fin de semana. Caso real:
+  // una regla de boceto disparo un envio el domingo 29/nov/2026. Fix:
+  // restringir el cron a L-V, igual que los otros dos schedulers --
+  // si una asignacion queda pendiente un viernes, se procesa el lunes
+  // siguiente en vez de el sabado/domingo.
+  @Cron('30 9 * * 1-5', { timeZone: 'Europe/Madrid' })
   async run(): Promise<void> {
     await runCronWithSummary(this.logger, 'label-message-rules', (stats) =>
       this.execute(stats),

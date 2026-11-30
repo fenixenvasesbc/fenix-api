@@ -283,7 +283,7 @@ Todos los `@Cron` (excepto alertas por labels, que ya tenía su propio resumen) 
 |---|---|---|
 | `reengagement` | 09:00 L-V | `found`, `enqueued`, `skipped`, `failed`, `noWindow` |
 | `repetition-reminder` | 09:15 L-V | `found`, `enqueued`, `skipped`, `failed` |
-| `label-message-rules` | 09:30 diario | `rules`, `found`, `enqueued`, `skipped`, `failed` |
+| `label-message-rules` | 09:30 L-V (fix 30/nov/2026, antes diario -- ver doc 06) | `rules`, `found`, `enqueued`, `skipped`, `failed` |
 | `design-request-sla` | minuto 15 de cada hora | `found`, `labeled`, `failed` |
 | `media-cleanup` | 03:00 diario | `inspected`, `deleted`, `failed` |
 
