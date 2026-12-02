@@ -282,8 +282,8 @@ Todos los `@Cron` (excepto alertas por labels, que ya tenía su propio resumen) 
 | Job | Horario (Europe/Madrid) | Contadores |
 |---|---|---|
 | `reengagement` | 09:00 L-V | `found`, `enqueued`, `skipped`, `failed`, `noWindow` |
-| `repetition-reminder` | 09:15 L-V | `found`, `enqueued`, `skipped`, `failed` |
-| `label-message-rules` | 09:30 L-V (fix 30/nov/2026, antes diario -- ver doc 06) | `rules`, `found`, `enqueued`, `skipped`, `failed` |
+| `repetition-reminder` | 09:15 L-V, se salta en feriado (fix 02/dic/2026 -- ver doc 06) | `found`, `enqueued`, `skipped`, `failed`, `holiday` |
+| `label-message-rules` | 09:30 L-V (fix 30/nov/2026, antes diario), se salta en feriado (fix 02/dic/2026 -- ver doc 06) | `rules`, `found`, `enqueued`, `skipped`, `failed`, `holiday` |
 | `design-request-sla` | minuto 15 de cada hora | `found`, `labeled`, `failed` |
 | `media-cleanup` | 03:00 diario | `inspected`, `deleted`, `failed` |
 

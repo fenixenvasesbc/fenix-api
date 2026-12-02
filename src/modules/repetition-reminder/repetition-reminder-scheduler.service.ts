@@ -3,6 +3,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { LeadCampaignType } from '@prisma/client';
 import { SYSTEM_LABEL_CODES } from 'src/common/constants/lead-labels';
 import { PrismaService } from 'src/prisma/prisma.service';
+import { BusinessDaysService } from 'src/common/business-days/business-days.service';
 import { RabbitmqService } from '../rabbitmq/rabbitmq.service';
 import {
   REPETITION_REMINDER_BUSINESS_WINDOW_PREFIX,
@@ -17,6 +18,7 @@ export class RepetitionReminderSchedulerService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly rabbitPublisher: RabbitmqService,
+    private readonly businessDays: BusinessDaysService,
   ) {}
 
   @Cron('15 9 * * 1-5', { timeZone: 'Europe/Madrid' })
@@ -27,6 +29,20 @@ export class RepetitionReminderSchedulerService {
   }
 
   private async execute(stats: CronRunStats): Promise<void> {
+    // Pedido explicito del usuario, 02/dic/2026: el cron ya no corre en
+    // fin de semana, pero no verificaba feriados -- un feriado entre
+    // semana no frenaba el envio de recordatorios ya vencidos (dueAt ya
+    // en el pasado). Al saltarse la corrida entera, lo que ya esta
+    // vencido se queda tal cual (dueAt <= now sigue siendo true) y la
+    // SIGUIENTE corrida de un dia habil real lo procesa sin perdida --
+    // mismo mecanismo que ya protege el fin de semana.
+    const holidaySet = await this.businessDays.loadHolidaySet();
+    if (!this.businessDays.isTodayBusinessDay(holidaySet)) {
+      this.logger.log('Hoy es feriado, se salta la corrida de recordatorios de repeticion');
+      stats.holiday = 1;
+      return;
+    }
+
     const limit = this.resolveBatchLimit();
     const routingKey =
       process.env.RABBITMQ_RK_REPETITION_REMINDER ??

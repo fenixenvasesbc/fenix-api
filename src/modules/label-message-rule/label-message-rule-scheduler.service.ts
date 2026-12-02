@@ -50,6 +50,22 @@ export class LabelMessageRuleSchedulerService {
   }
 
   private async execute(stats: CronRunStats): Promise<void> {
+    const holidaySet = await this.businessDays.loadHolidaySet();
+
+    // Pedido explicito del usuario, 02/dic/2026: el cron ya no corre en
+    // fin de semana (fix 30/nov/2026 de arriba), pero seguia sin
+    // verificar feriados -- un feriado entre semana no frenaba el envio
+    // de asignaciones ya vencidas en dias habiles (isBusinessDaysDue()
+    // devuelve true de forma permanente una vez cumplido el umbral). Al
+    // saltarse la corrida entera, lo pendiente se queda tal cual y la
+    // SIGUIENTE corrida de un dia habil real lo procesa sin perdida --
+    // mismo mecanismo que ya protege el fin de semana.
+    if (!this.businessDays.isTodayBusinessDay(holidaySet)) {
+      this.logger.log('Hoy es feriado, se salta la corrida de reglas de mensajes');
+      stats.holiday = 1;
+      return;
+    }
+
     const limit = this.resolveBatchLimit();
     const routingKey =
       process.env.RABBITMQ_RK_LABEL_MESSAGE_RULE ??
@@ -58,7 +74,6 @@ export class LabelMessageRuleSchedulerService {
     const rules = await this.prisma.labelMessageRule.findMany({
       where: { active: true },
     });
-    const holidaySet = await this.businessDays.loadHolidaySet();
     const now = new Date();
 
     this.logger.log(`Found ${rules.length} active label message rules`);

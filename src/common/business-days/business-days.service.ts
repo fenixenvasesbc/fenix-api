@@ -55,6 +55,26 @@ export class BusinessDaysService {
   }
 
   /**
+   * True si HOY (la fecha de calendario en `timeZone`, no UTC ni la hora
+   * del servidor) es un dia habil -- ni fin de semana ni feriado cargado
+   * en `holidaySet`. Pedido explicito del usuario, 02/dic/2026: los
+   * schedulers que envian plantillas automaticas (Repeticion, Reglas de
+   * mensajes) ya no corren en fin de semana (cron '* * 1-5'), pero no
+   * verificaban festivos -- un festivo entre semana (ej. un jueves) no
+   * frenaba el envio de lo que ya estuviera pendiente/vencido ese dia.
+   * Pensado para un chequeo al inicio de cada job: si devuelve false, el
+   * job entero se salta esa corrida (lo pendiente se procesa en la
+   * siguiente corrida de un dia habil real, igual que ya ocurre con el
+   * fin de semana).
+   */
+  isTodayBusinessDay(
+    holidaySet: Set<string>,
+    timeZone = 'Europe/Madrid',
+  ): boolean {
+    return this.isBusinessDay(this.localDayBucket(new Date(), timeZone), holidaySet);
+  }
+
+  /**
    * Fecha (medianoche UTC) en la que se alcanza el n-esimo dia habil,
    * contando inclusivamente desde `start` (si `start` ya es habil,
    * cuenta como dia 1).

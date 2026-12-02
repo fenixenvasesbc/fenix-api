@@ -111,6 +111,8 @@ Scheduler:
 09:15 Europe/Madrid, lunes a viernes
 ```
 
+**Fix 02/dic/2026 (pedido explícito del usuario)**: además de no correr en fin de semana, ahora tampoco corre si hoy es un feriado cargado en `PublicHoliday` (`BusinessDaysService.isTodayBusinessDay()`, misma tabla que usa el módulo de Fichaje) -- se salta la corrida entera (`stats.holiday=1` en el log) y lo pendiente (`dueAt` ya vencido) se procesa en la siguiente corrida de un día hábil real, sin pérdida.
+
 Objetivo:
 
 - Enviar recordatorio automático a leads cuyo ciclo de repetición venció.
@@ -241,6 +243,8 @@ los permisos de `ADMIN`).
 ```txt
 09:30 Europe/Madrid, lunes a viernes
 ```
+
+**Fix 02/dic/2026 (pedido explícito del usuario)**: además de no correr en fin de semana, ahora tampoco corre si hoy es un feriado cargado en `PublicHoliday` (`BusinessDaysService.isTodayBusinessDay()`, misma tabla que usa el módulo de Fichaje) -- se salta la corrida entera (`stats.holiday=1` en el log) y lo pendiente se procesa en la siguiente corrida de un día hábil real, sin pérdida (mismo mecanismo que ya protege el fin de semana).
 
 **Fix 30/nov/2026 (reportado por el usuario)**: antes corría los 7 días de la semana (`30 9 * * *`), a diferencia de Reenganche/Repetición (ambos L-V). El conteo de "días en etiqueta" ya usaba días hábiles, pero `BusinessDaysService.isBusinessDaysDue()` devuelve `true` de forma permanente una vez alcanzado el umbral — no vuelve a `false` el fin de semana. Una asignación que se volvía candidata un viernes después de las 9:30 (o que no se procesaba ese viernes por cualquier motivo) quedaba pendiente y la corrida de sábado/domingo la encolaba y disparaba el envío real por WhatsApp en fin de semana. Caso real: una regla de boceto envió un mensaje el domingo 29/nov/2026. Ahora el cron es `30 9 * * 1-5`: lo que queda pendiente un viernes se procesa el lunes siguiente, nunca en fin de semana.
 
