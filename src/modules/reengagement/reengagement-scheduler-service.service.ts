@@ -6,6 +6,7 @@ import { PrismaService } from 'src/prisma/prisma.service';
 import { resolveReengagementWindow } from './reengagement-window';
 import { ReengagementSelectionService } from './reengagement-selection-service.service';
 import { RabbitmqService } from '../rabbitmq/rabbitmq.service';
+import { BusinessDaysService } from 'src/common/business-days/business-days.service';
 import { bump, CronRunStats, errorMessage, errorStack, runCronWithSummary } from 'src/common/utils/logging';
 
 @Injectable()
@@ -16,6 +17,7 @@ export class ReengagementSchedulerService {
     private readonly prisma: PrismaService,
     private readonly selectionService: ReengagementSelectionService,
     private readonly rabbitPublisher: RabbitmqService,
+    private readonly businessDays: BusinessDaysService,
   ) {}
 
   @Cron('0 9 * * 1-5', { timeZone: 'Europe/Madrid' })
@@ -26,7 +28,19 @@ export class ReengagementSchedulerService {
   }
 
   private async execute(stats: CronRunStats): Promise<void> {
-    const window = resolveReengagementWindow(new Date());
+    // Pedido explicito del usuario, 02/dic/2026: el re enganche ya se
+    // salta el lunes (regla de negocio, abajo en resolveReengagementWindow)
+    // pero no tenia en cuenta festivos ni los plegaba en la siguiente
+    // corrida -- a diferencia de Repeticion/Reglas de mensajes (que
+    // simplemente se saltan el dia entero porque su cola es "lo que este
+    // vencido ahora", sin perder nada), re enganche busca "lo que paso
+    // hace exactamente 7 dias": saltarse el dia entero sin plegarlo
+    // perderia para siempre los leads de ese dia. holidaySet se carga una
+    // vez por corrida y se pasa a resolveReengagementWindow, que pliega
+    // cualquier festivo (o el lunes) inmediatamente anterior en la ventana
+    // de hoy -- ver el comentario largo en reengagement-window.ts.
+    const holidaySet = await this.businessDays.loadHolidaySet();
+    const window = resolveReengagementWindow(new Date(), holidaySet);
 
     this.logger.log(
       'Bussiness window for reengagement: ' + window?.businessWindowKey,
@@ -36,6 +50,13 @@ export class ReengagementSchedulerService {
       this.logger.log('No business window today, skipping reengagement job');
       stats.noWindow = 1;
       return;
+    }
+
+    if (window.truncated) {
+      this.logger.warn(
+        `Reengagement window fold-in hit its safety cap for window=${window.businessWindowKey} -- revisar carga de festivos (PublicHoliday)`,
+      );
+      stats.truncatedWindow = 1;
     }
 
     const leads = await this.selectionService.findEligibleLeads(

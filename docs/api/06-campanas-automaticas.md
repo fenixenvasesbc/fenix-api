@@ -97,6 +97,53 @@ Después de enviar:
 - actualiza `LeadCampaign` a `SENT`;
 - setea `Lead.reengagementSentAt`.
 
+### Fix 02/dic/2026 (pedido explicito del usuario): festivos sin perder leads
+
+Reenganche ya se saltaba el lunes por una regla de negocio propia (no
+relacionada con festivos) y, como el resto de schedulers de mensajeria
+automatica, no corre en fin de semana. Pero a diferencia de
+Repeticion/Reglas de mensajes -- que procesan "lo que este vencido ahora"
+y por lo tanto pueden saltarse un dia entero sin perder nada, ya que lo
+pendiente se procesa en la siguiente corrida -- Reenganche busca "lo que
+paso hace exactamente 7 dias" (`firstOutboundAt` dentro de la ventana). Si
+simplemente se hubiera agregado un chequeo de "hoy es festivo, saltar todo
+el dia" igual que en los otros dos schedulers, los leads cuyo
+`firstOutboundAt` cayo justo ese dia festivo se habrian perdido para
+siempre: ningun otro dia vuelve a mirar esa fecha.
+
+En cambio, `resolveReengagementWindow()` ahora recibe `holidaySet`
+(cargado una vez por corrida con `BusinessDaysService.loadHolidaySet()`) y
+generaliza el "pliegue" que ya existia solo para el caso lunes->martes:
+cualquier dia entre semana inmediatamente anterior a hoy que no haya
+corrido (sea por el lunes o por un festivo) se pliega en la ventana de la
+corrida de hoy, retrocediendo tantos dias como haga falta hasta encontrar
+un dia que si corrio. Los fines de semana se cruzan sin plegarse (no hace
+falta: el envio saliente que genera `firstOutboundAt` tambien es solo
+entre semana) pero tampoco cortan la busqueda -- un festivo en viernes se
+pliega en el martes siguiente atravesando el sabado/domingo.
+
+Ejemplos verificados (ver `reengagement-window.ts`):
+
+- Festivo un miercoles -> el jueves pliega miercoles+jueves.
+- Festivo un viernes -> el martes siguiente pliega viernes+lunes (el lunes
+  ya se saltaba por regla de negocio).
+- Festivos consecutivos martes+miercoles+jueves -> el viernes pliega los
+  tres dias.
+
+Sin festivos cargados, el comportamiento es identico al anterior (se
+verifico contra la logica original sobre 90 dias consecutivos sin
+diferencias). Las ventanas de corridas reales nunca se solapan entre si
+(verificado sobre un anio con festivos dispersos), asi que no hay riesgo
+de duplicar el enganche de un mismo lead -- la idempotencia por
+`businessWindowKey` sigue siendo una capa adicional, no la unica
+proteccion.
+
+Tope de seguridad: si se encadenaran mas de 30 dias calendario sin una
+corrida real (festivos mal cargados), el pliegue se corta ahi y el campo
+`truncated: true` en el resultado se loguea como warning
+(`stats.truncatedWindow`) para alertar que hay que revisar `PublicHoliday`
+-- no deberia pasar en operacion normal.
+
 ## Repetición
 
 Tipo:
