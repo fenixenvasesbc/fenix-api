@@ -79,6 +79,56 @@ tocarlo -- la comprobacion solo hace falta una vez por archivo, porque el
 filtro de `status` de la consulta ya descarta `ATTACHED` en adelante. Ver
 `MessageMediaService.cleanupExpiredLocalMedia()`.
 
+## Limite de tamano en subidas (`POST /media/upload` y `/upload-internal`)
+
+Ambos endpoints usan Multer con `storage: memoryStorage()` (el archivo
+completo se buffer-iza en RAM del proceso Node antes de escribirse a
+disco en `MessageMediaService.storeUploadedMedia()`), cada uno con su
+propio limite fijado en `media-upload.controller.ts`:
+
+- `POST /media/upload` (media saliente hacia WhatsApp via YCloud):
+  `YCLOUD_MEDIA_MAX_FILE_BYTES = 100MB`. Es un techo de seguridad del
+  lado Fenix, no viene de YCloud/WhatsApp -- la API de WhatsApp igual
+  rechaza archivos por encima de sus propios limites por tipo de media
+  (bastante menores a 100MB en la mayoria de los casos), asi que subir
+  este numero no tendria efecto util y no se toco.
+- `POST /media/upload-internal` (adjuntos del tablero de bocetos, no
+  depende de YCloud): `DESIGN_BOARD_MEDIA_MAX_FILE_BYTES = 300MB`.
+
+### Fix 02/dic/2026 (pedido explicito del usuario): limite de bocetos subido de 100MB a 300MB
+
+El limite de 100MB para ambos endpoints se origino en el commit que
+implemento la subida de media (`53bed43`), sin documentacion ni
+justificacion -- antes era 16MB. No habia ninguna razon de negocio
+registrada para el numero, solo para el modulo de bocetos.
+
+Antes de subirlo se verifico que no introdujera un riesgo nuevo:
+
+1. **Retencion/borrado automatico**: el cron diario de limpieza
+   (`cleanupExpiredLocalMedia()`, ver seccion "Fix 28/oct/2026" arriba)
+   ya protege los `MediaUpload` de bocetos que esten referenciados por
+   un `DesignRequestAttachment` -- los "adopta" (`status=ATTACHED`) en
+   vez de borrarlos al vencer `MEDIA_RETENTION_DAYS`. Archivos de disenio
+   mas grandes no corren mas riesgo de borrado que uno pequeno.
+2. **RAM por `memoryStorage()`**: 300MB por archivo en RAM durante la
+   subida es un salto moderado frente a 100MB; sigue siendo seguro para
+   el volumen de subidas concurrentes esperado en bocetos (subidas
+   manuales de disenadores/comerciales, no un flujo masivo). Si en el
+   futuro se necesita subir recurrentemente por encima de esto, conviene
+   migrar `upload-internal` a `diskStorage()`/streaming en vez de seguir
+   subiendo el numero, para no arriesgar memoria del proceso con varias
+   subidas grandes en paralelo.
+3. **Sin limite adicional aguas abajo**: no hay `bodyParser`/`json()`
+   limit en `src/main.ts` que recorte antes (Multer maneja el stream
+   multipart directamente), y no existe todavia validacion de tamano en
+   la SPA (el usuario podria ver el error generico de Multer en vez de
+   un mensaje claro -- pendiente, no implementado en este fix).
+
+300MB cubre con margen los formatos reales de entrega de disenio (PSD/AI
+nativos, PDFs de alta resolucion, mockups en video corto) sin acercarse a
+un uso de RAM peligroso por subida. `/media/upload` (YCloud) no se
+modifico.
+
 ## Variables de entorno
 
 ```env
