@@ -1508,6 +1508,17 @@ model DesignRequest {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  // Pedido explicito del usuario, 03/dic/2026: el mismo indicador de
+  // "comentario nuevo" en la tarjeta (ver DesignRequestCommentView /
+  // DesignBoardService.loadHasNewCommentsMap) tambien debe encenderse
+  // cuando se edita la informacion de la solicitud (updateRequest()), no
+  // solo al comentar. Campos dedicados en vez de reusar `updatedAt`
+  // (@updatedAt se toca con CUALQUIER escritura -- mover de columna,
+  // pausar, aprobar, archivar... eso marcaria la tarjeta de mas). Solo
+  // updateRequest() los escribe.
+  lastEditedAt       DateTime?
+  lastEditedByUserId String?
+
   attachments  DesignRequestAttachment[]
   comments     DesignRequestComment[]
   statusEvents DesignRequestStatusEvent[]

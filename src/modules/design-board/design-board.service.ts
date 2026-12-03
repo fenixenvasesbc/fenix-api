@@ -648,6 +648,8 @@ export class DesignBoardService {
       requestType?: string;
       slaBusinessDays?: number;
       dueAt?: Date;
+      lastEditedAt?: Date;
+      lastEditedByUserId?: string;
     } = {};
     if (dto.title !== undefined) data.title = dto.title.trim();
     if (dto.instructions !== undefined) {
@@ -707,6 +709,28 @@ export class DesignBoardService {
       await this.designRequestCategories.assertActiveCategoryIds(nextCategoryIds);
     }
 
+    // `data` ya tiene exactamente los campos de informacion que de verdad
+    // se pidio cambiar (los `if (dto.X !== undefined)` de arriba) --
+    // slaBusinessDays/dueAt quedan afuera porque son derivados de
+    // requestType, no un campo editable por si solo. categoryIds es aparte
+    // (no vive en `data`, tabla de asignacion propia).
+    const changedFields = Object.keys(data).filter((key) =>
+      ['title', 'instructions', 'country', 'requestType'].includes(key),
+    );
+    if (categoryIdsChanged) changedFields.push('categories');
+
+    // Pedido explicito del usuario, 03/dic/2026: la misma tarjeta de
+    // "comentario nuevo" (ver loadHasNewCommentsMap) tambien se enciende
+    // cuando se edita la informacion de la solicitud -- para TODOS los
+    // que miran el tablero, no solo para quien tiene la solicitud
+    // asignada (eso ya lo cubre el evento DESIGN_REQUEST_EVENTS.UPDATED
+    // de abajo, que es una notificacion aparte, no el indicador de la
+    // tarjeta). Solo si de verdad hubo algun cambio.
+    if (changedFields.length > 0) {
+      data.lastEditedAt = new Date();
+      data.lastEditedByUserId = user.userId;
+    }
+
     const [updated] = await this.prisma.$transaction([
       this.prisma.designRequest.update({
         where: { id: request.id },
@@ -738,18 +762,9 @@ export class DesignBoardService {
     // trabajando sobre instrucciones ya desactualizadas. Si todavia no
     // hay nadie asignado, o quien edita es la misma persona asignada (caso
     // raro: ADMIN autoasignado editando su propia solicitud), no hay a
-    // quien avisar -- se omite en vez de notificarse a si mismo.
-    // `data` ya tiene exactamente los campos que de verdad cambiaron (ver
-    // los `if (dto.X !== undefined)` arriba) -- slaBusinessDays/dueAt son
-    // derivados de requestType, no campos editables por si solos, asi que
-    // no se listan aparte. categoryIds es un caso aparte (no vive en
-    // `data`, se maneja en su propia tabla), por eso se agrega a mano.
+    // quien avisar -- se omite en vez de notificarse a si mismo. `changedFields`
+    // ya se calculo arriba (se reusa tambien para lastEditedAt/lastEditedByUserId).
     if (request.assignedUserId && request.assignedUserId !== user.userId) {
-      const changedFields = Object.keys(data).filter((key) =>
-        ['title', 'instructions', 'country', 'requestType'].includes(key),
-      );
-      if (categoryIdsChanged) changedFields.push('categories');
-
       if (changedFields.length > 0) {
         this.eventEmitter.emit(
           DESIGN_REQUEST_EVENTS.UPDATED,
@@ -965,7 +980,11 @@ export class DesignBoardService {
     );
     const hasNewCommentsByRequestId = await this.loadHasNewCommentsMap(
       user.userId,
-      requests.map((r) => r.id),
+      requests.map((r) => ({
+        id: r.id,
+        lastEditedAt: r.lastEditedAt,
+        lastEditedByUserId: r.lastEditedByUserId,
+      })),
     );
     return requests.map((request) =>
       this.withSlaStatus(
@@ -992,12 +1011,25 @@ export class DesignBoardService {
   // getRequestDetail(), que upsertea DesignRequestCommentView al abrir).
   // Si el usuario nunca abrio el detalle, cualquier comentario de otro
   // autor cuenta como nuevo.
+  //
+  // Ampliado 03/dic/2026 (pedido explicito del usuario): el mismo
+  // indicador tambien se enciende si OTRA persona edito la informacion de
+  // la solicitud (updateRequest() escribe lastEditedAt/lastEditedByUserId)
+  // despues de la ultima vez que este usuario abrio el detalle -- incluso
+  // si nunca hubo un comentario. Se toma el mas reciente entre "ultimo
+  // comentario de otro autor" y "ultima edicion de otro autor".
   private async loadHasNewCommentsMap(
     userId: string,
-    designRequestIds: string[],
+    requests: {
+      id: string;
+      lastEditedAt: Date | null;
+      lastEditedByUserId: string | null;
+    }[],
   ): Promise<Map<string, boolean>> {
     const result = new Map<string, boolean>();
-    if (designRequestIds.length === 0) return result;
+    if (requests.length === 0) return result;
+
+    const designRequestIds = requests.map((r) => r.id);
 
     const [latestOtherComments, views] = await Promise.all([
       this.prisma.designRequestComment.groupBy({
@@ -1017,15 +1049,31 @@ export class DesignBoardService {
     const lastViewedByRequestId = new Map(
       views.map((view) => [view.designRequestId, view.lastViewedAt]),
     );
+    const latestOtherCommentByRequestId = new Map(
+      latestOtherComments
+        .filter((row) => row._max.createdAt)
+        .map((row) => [row.designRequestId, row._max.createdAt as Date]),
+    );
 
-    for (const row of latestOtherComments) {
-      const latestCommentAt = row._max.createdAt;
-      if (!latestCommentAt) continue;
-      const lastViewedAt = lastViewedByRequestId.get(row.designRequestId);
-      result.set(
-        row.designRequestId,
-        !lastViewedAt || latestCommentAt > lastViewedAt,
-      );
+    for (const request of requests) {
+      const latestCommentAt =
+        latestOtherCommentByRequestId.get(request.id) ?? null;
+      const latestOtherEditAt =
+        request.lastEditedByUserId && request.lastEditedByUserId !== userId
+          ? request.lastEditedAt
+          : null;
+
+      const latestActivityAt =
+        latestCommentAt && latestOtherEditAt
+          ? latestCommentAt > latestOtherEditAt
+            ? latestCommentAt
+            : latestOtherEditAt
+          : latestCommentAt ?? latestOtherEditAt;
+
+      if (!latestActivityAt) continue;
+
+      const lastViewedAt = lastViewedByRequestId.get(request.id);
+      result.set(request.id, !lastViewedAt || latestActivityAt > lastViewedAt);
     }
 
     return result;

@@ -146,6 +146,16 @@ UI: `components/design-board/design-request-quick-search.tsx`, un input nuevo co
 
 UI (`Fenix-SPA`): el textarea de comentario nuevo y el de edición de un comentario existente (`design-request-detail-dialog.tsx`) responden a **Enter** para enviar/guardar (`Shift+Enter` sigue insertando un salto de línea) -- antes solo se podía confirmar con el botón.
 
+## Indicador de actividad nueva en la tarjeta (`hasNewComments`)
+
+Cada tarjeta del tablero muestra un ícono de comentario (`MessageCircle`) cuando hay algo que este usuario todavía no vio -- **propio de cada persona**, no global. `DesignBoardService.loadHasNewCommentsMap()` lo calcula comparando `DesignRequestCommentView.lastViewedAt` (se actualiza solo para ese usuario al abrir el detalle, ver `getRequestDetail()`) contra lo más reciente que haya hecho **otra** persona en esa solicitud.
+
+Hasta el 03/dic/2026 solo contaba un comentario nuevo de otro autor. Pedido explícito del usuario, 03/dic/2026: el mismo indicador también debe encenderse cuando alguien más **edita la información** de la solicitud (título, instrucciones, país, tipo o categorías vía `updateRequest()`), no solo al comentar -- antes, editar sin comentar no dejaba ningún rastro visible en la tarjeta para el resto.
+
+- `DesignRequest` tiene dos campos nuevos: `lastEditedAt`/`lastEditedByUserId`, escritos **solo** por `updateRequest()` cuando de verdad cambió algún campo (migración `20261203100000_design_request_last_edited`). Deliberadamente no se reusa `updatedAt` (`@updatedAt`): ese se toca con cualquier escritura (mover de columna, pausar, aprobar, archivar...), lo que encendería la tarjeta de más.
+- `loadHasNewCommentsMap()` ahora toma, por solicitud, el más reciente entre "último comentario de otro autor" y "última edición de otro autor" (si `lastEditedByUserId` es el propio usuario, no cuenta -- igual criterio que los comentarios propios).
+- No es una notificación aparte: es el mismo ícono/indicador que ya existía, y se limpia de la misma forma (abrir el detalle marca la solicitud como vista). Distinto del evento `DESIGN_REQUEST_UPDATED` de la campanita (sección más abajo), que solo avisa al diseñador asignado y ya existía desde el 27/oct/2026 -- este indicador de tarjeta ahora se enciende para **cualquiera** que mire el tablero, tenga o no la solicitud asignada.
+
 ## Reenviar al lead
 
 `POST /requests/:id/attachments/:attachmentId/forward` (`ADMIN` o `SALES` dueña). Busca el adjunto por `designRequestId` o dentro de un comentario de la misma solicitud (el boceto terminado suele quedar en un comentario del diseñador, no en los adjuntos de entrada de la comercial).

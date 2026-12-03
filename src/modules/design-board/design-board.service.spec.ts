@@ -979,6 +979,80 @@ describe('DesignBoardService', () => {
 
         expect(result.hasNewComments).toBe(false);
       });
+
+      // Pedido explicito del usuario, 03/dic/2026: editar la informacion
+      // de la solicitud (updateRequest) tambien debe encender el mismo
+      // indicador, no solo comentar.
+      it('is true when someone else edited the request info and this user never viewed it', async () => {
+        prisma.designRequest.findMany.mockResolvedValue([
+          {
+            ...requestFixture(),
+            lastEditedAt: new Date('2026-01-10T00:00:00.000Z'),
+            lastEditedByUserId: 'sales-2',
+          },
+        ]);
+        prisma.designRequestComment.groupBy.mockResolvedValue([]);
+        prisma.designRequestCommentView.findMany.mockResolvedValue([]);
+
+        const [result] = await service.listRequests(SALES, { month: 'all' });
+
+        expect(result.hasNewComments).toBe(true);
+      });
+
+      it('is false when the edit was made by this same user (no self-marking)', async () => {
+        prisma.designRequest.findMany.mockResolvedValue([
+          {
+            ...requestFixture(),
+            lastEditedAt: new Date('2026-01-10T00:00:00.000Z'),
+            lastEditedByUserId: 'sales-1',
+          },
+        ]);
+        prisma.designRequestComment.groupBy.mockResolvedValue([]);
+        prisma.designRequestCommentView.findMany.mockResolvedValue([]);
+
+        const [result] = await service.listRequests(SALES, { month: 'all' });
+
+        expect(result.hasNewComments).toBe(false);
+      });
+
+      it('is false when this user viewed it AFTER the last edit by someone else', async () => {
+        prisma.designRequest.findMany.mockResolvedValue([
+          {
+            ...requestFixture(),
+            lastEditedAt: new Date('2026-01-10T00:00:00.000Z'),
+            lastEditedByUserId: 'sales-2',
+          },
+        ]);
+        prisma.designRequestComment.groupBy.mockResolvedValue([]);
+        prisma.designRequestCommentView.findMany.mockResolvedValue([
+          { designRequestId: 'req-1', lastViewedAt: new Date('2026-01-15T00:00:00.000Z') },
+        ]);
+
+        const [result] = await service.listRequests(SALES, { month: 'all' });
+
+        expect(result.hasNewComments).toBe(false);
+      });
+
+      it('picks the most recent of a later comment vs. an earlier edit by someone else', async () => {
+        prisma.designRequest.findMany.mockResolvedValue([
+          {
+            ...requestFixture(),
+            lastEditedAt: new Date('2026-01-05T00:00:00.000Z'),
+            lastEditedByUserId: 'sales-2',
+          },
+        ]);
+        prisma.designRequestComment.groupBy.mockResolvedValue([
+          { designRequestId: 'req-1', _max: { createdAt: new Date('2026-01-10T00:00:00.000Z') } },
+        ]);
+        prisma.designRequestCommentView.findMany.mockResolvedValue([
+          { designRequestId: 'req-1', lastViewedAt: new Date('2026-01-07T00:00:00.000Z') },
+        ]);
+
+        const [result] = await service.listRequests(SALES, { month: 'all' });
+
+        // vio el 7, el comentario (10) es mas reciente que su vista -> true
+        expect(result.hasNewComments).toBe(true);
+      });
     });
   });
 
