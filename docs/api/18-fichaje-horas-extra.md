@@ -10,6 +10,18 @@ Módulo `src/modules/time-tracking/`. Permite a los empleados fichar entrada/sal
 - `TimeTrackingRate`: tarifas vigentes (una fila, editable desde Configuración → Tarifas): `overtimeWeekdayRate`, `overtimeSaturdayRate`, `overtimeSundayRate`, `overtimeHolidayRate`, `hourlyRate`, `maxShiftEnabled`/`maxShiftMinutes`.
 - `PublicHoliday`: calendario de festivos cargados manualmente (fecha, nombre, alcance nacional/autonómico). Si una fecha está cargada ahí, `resolveDayType()` la trata como `HOLIDAY` sin importar el día de la semana.
 
+### Fix 05/dic/2026 (reportado por el usuario, solo Fenix-SPA): festivos cargados "desaparecían" al subir un archivo de otro año
+
+Reporte: "acabo de cargar 11 días festivos solo muestras los mismos". El backend (`TimeTrackingHolidaysService.bulkCreate()`) no tiene bug -- guarda cualquier fecha que le llegue sin importar el año. El problema está en `HolidaysPanel` (`app/dashboard/fichaje/page.tsx`, pestaña "Festivos"): la tabla está filtrada por un selector de año (`year`, default el año actual), y había dos caminos para cargar festivos de un año **distinto** al que el selector mostraba en ese momento:
+
+1. **Subida de archivo CSV**: no valida que las fechas del archivo coincidan con el `year` elegido -- si se sube el calendario completo del año siguiente mientras el selector sigue en el año actual, `bulkCreateHolidays()` los guarda bien, el toast dice "Se cargaron 11 festivo(s)", pero `loadHolidays()` vuelve a pedir el mismo año de antes -- la tabla queda exactamente igual, como si no hubiera pasado nada.
+2. **Calendario interactivo**: no tenía límite de navegación (`react-day-picker` sin `startMonth`/`endMonth`/`disabled`), así que se podía avanzar de mes hasta cruzar a enero del año siguiente (o diciembre del anterior) y seleccionar fechas ahí -- mismo resultado.
+
+**Fix** (solo frontend, nada que tocar en `fenix-api`):
+- El calendario ahora fija `startMonth`/`endMonth` al 1 de enero y 1 de diciembre del año del selector, más un `disabled={{ before, after }}` de refuerzo -- ya no se puede ni navegar ni seleccionar fuera del año elegido.
+- La subida de CSV ahora revisa el año de las fechas del archivo: si todas pertenecen a un único año distinto del seleccionado, cambia el selector a ese año automáticamente (dispara la recarga); si el archivo mezcla más de un año, el mensaje avisa que hay que revisar el selector en vez de asumir cuál mostrar.
+
+
 ## Cálculo por fichaje (`TimeEntriesService.computeFinancials`)
 
 1. Duración real del turno (sin capar, se guarda siempre para auditoría).
