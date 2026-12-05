@@ -21,6 +21,10 @@ Reporte: "acabo de cargar 11 días festivos solo muestras los mismos". El backen
 - El calendario ahora fija `startMonth`/`endMonth` al 1 de enero y 1 de diciembre del año del selector, más un `disabled={{ before, after }}` de refuerzo -- ya no se puede ni navegar ni seleccionar fuera del año elegido.
 - La subida de CSV ahora revisa el año de las fechas del archivo: si todas pertenecen a un único año distinto del seleccionado, cambia el selector a ese año automáticamente (dispara la recarga); si el archivo mezcla más de un año, el mensaje avisa que hay que revisar el selector en vez de asumir cuál mostrar.
 
+### Ampliación el mismo día (pedido explícito del usuario): resaltar festivos ya cargados en el calendario
+
+Para que no se intente cargar dos veces el mismo festivo a mano: los días del calendario que ya están en `holidays` (el listado cargado para el año elegido) ahora se resaltan con un color distinto y quedan deshabilitados para click (antes se podían "seleccionar" visualmente aunque `handleCalendarSelect` ya los filtraba en silencio antes de guardar). `bulkCreate()`/`create()` en el backend ya rechazaban/saltaban fechas duplicadas -- esto es solo una mejora visual en la SPA para que se note de un vistazo, sin depender de intentarlo y que el backend lo descarte.
+
 
 ## Cálculo por fichaje (`TimeEntriesService.computeFinancials`)
 
