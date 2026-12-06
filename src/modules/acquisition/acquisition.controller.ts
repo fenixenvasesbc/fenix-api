@@ -19,12 +19,18 @@ import { ParseEntityIdPipe } from './parse-entity-id.pipe';
 import { AcquisitionCatalogService } from './acquisition-catalog.service';
 import { AcquisitionReportService } from './acquisition-report.service';
 import { AcquisitionSpendService } from './acquisition-spend.service';
+import { MetaAdsCatalogService } from './meta-ads-catalog.service';
+import { MetaAdsSettingsService } from './meta-ads-settings.service';
+import { MetaAdsSyncService } from './meta-ads-sync.service';
 import {
   AcquisitionReportQueryDto,
   CreateInvestmentFamilyDto,
   CreateAcquisitionTemplateDto,
+  CreateMetaCampaignMappingDto,
   UpdateInvestmentFamilyDto,
   UpdateAcquisitionTemplateDto,
+  UpdateMetaCampaignMappingDto,
+  UpdateMetaAdsSettingsDto,
   SaveSpendFormDto,
   SpendFormQueryDto,
   UpdateAcquisitionSettingsDto,
@@ -46,6 +52,9 @@ export class AcquisitionController {
     private readonly catalog: AcquisitionCatalogService,
     private readonly reports: AcquisitionReportService,
     private readonly spend: AcquisitionSpendService,
+    private readonly metaCatalog: MetaAdsCatalogService,
+    private readonly metaSettings: MetaAdsSettingsService,
+    private readonly metaSync: MetaAdsSyncService,
   ) {}
 
   // ---- Catalogo -----------------------------------------------------------
@@ -142,5 +151,58 @@ export class AcquisitionController {
   @Get('report/conversion-lag')
   conversionLag(@Query() query: AcquisitionReportQueryDto) {
     return this.reports.getConversionLag(query);
+  }
+
+  // ---- ADR-009: integracion con Meta Ads (catalogo, ajustes, sync) -----------
+  // Mismo criterio de roles que el resto del catalogo: solo SUPPORT gestiona
+  // el catalogo y las credenciales; ADMIN solo lee (igual que families).
+
+  @Roles(Role.ADMIN)
+  @Get('meta/campaigns')
+  async listMetaCampaigns() {
+    return { data: await this.metaCatalog.listMappings() };
+  }
+
+  @Roles(Role.SUPPORT)
+  @Post('meta/campaigns')
+  createMetaCampaign(@Body() body: CreateMetaCampaignMappingDto) {
+    return this.metaCatalog.createMapping(body);
+  }
+
+  @Roles(Role.SUPPORT)
+  @Patch('meta/campaigns/:id')
+  updateMetaCampaign(
+    @Param('id', new ParseEntityIdPipe()) id: string,
+    @Body() body: UpdateMetaCampaignMappingDto,
+  ) {
+    return this.metaCatalog.updateMapping(id, body);
+  }
+
+  @Roles(Role.SUPPORT)
+  @Delete('meta/campaigns/:id')
+  deleteMetaCampaign(@Param('id', new ParseEntityIdPipe()) id: string) {
+    return this.metaCatalog.deleteMapping(id);
+  }
+
+  @Roles(Role.SUPPORT)
+  @Get('meta/settings')
+  getMetaSettings() {
+    return this.metaSettings.getSettings();
+  }
+
+  @Roles(Role.SUPPORT)
+  @Patch('meta/settings')
+  updateMetaSettings(
+    @Req() req: { user: { userId: string } },
+    @Body() body: UpdateMetaAdsSettingsDto,
+  ) {
+    return this.metaSettings.updateSettings(body, req.user.userId);
+  }
+
+  /** Disparo manual ("Sincronizar ahora"), ademas del cron diario. */
+  @Roles(Role.SUPPORT)
+  @Post('meta/sync')
+  triggerMetaSync() {
+    return this.metaSync.runNow();
   }
 }

@@ -116,3 +116,42 @@ Primera respuesta: el primer mensaje entrante anterior al boceto y, si el lead t
 
 - **Dashboard > Campañas / ROI** (ADMIN y SUPPORT): botones Semanal / Diaria y flechas por semana (martes–lunes; por defecto la última cerrada). Resumen del periodo (inversión total, mensajes, €/mensaje frente al objetivo, presupuestos, bocetos, aprobados); detalle por familia o país con mensajes, inversión, €/mensaje (rojo/verde), objetivo, presupuestos, % msg→presupuesto, bocetos, % msg→boceto, €/boceto, aprobados, % boceto→aprobado y €/aprobado; evolución por semana o día de la métrica elegida; diálogo "Inversión y objetivos" (importe diario y objetivo por familia a partir de una fecha, precargados; solo se guarda lo que cambia); tiempos de conversión.
 - **Configuración > Campañas y familias** (solo SUPPORT): etiqueta de presupuesto enviado; familias (crear, editar, activar) y equivalencias plantilla → familia (añadir con recuperación del histórico, asignar pendientes, mover, borrar si no tiene datos).
+
+## ADR-009 (06/dic/2026): integración con Meta Ads — Fase 1 (sincronizar gasto real)
+
+Pedido explícito del usuario: sincronizar la inversión real de Meta Ads y, en fases posteriores, gestionar las campañas (pausar/reanudar, presupuesto) desde Fenix. Esta sección cubre solo la **Fase 1** (lectura del gasto real); la gestión y la optimización automática están planificadas en `claude/adr-009-integracion-meta-ads.md` (Project Fenix) pero no implementadas todavía.
+
+### Modelo de datos
+
+- `MetaAdsSettings` (fila única `id="default"`): `adAccountId`, `accessTokenEncrypted`/`accessTokenHint` (el token de System User de Meta se cifra con `CredentialCryptoService`, la misma pieza que ya cifra las credenciales de YCloud — nunca se guarda ni se devuelve en claro), `syncEnabled` (empieza en `false`), `lastSyncedAt`, `lastSyncError`.
+- `MetaCampaignMapping`: catálogo campaña de Meta → familia (análogo a `AcquisitionTemplate`). Pedido del usuario, 06/dic/2026: **una campaña de Meta corresponde a una única familia**.
+- `CampaignDailySpend`: gasto real diario por campaña (`spendCents`, `impressions`, `clicks`), con `@@unique([mappingId, date])`. Pensado para tener prioridad sobre el importe manual "vigente desde" de `FamilySpendRate` cuando exista un dato real para ese día — **esa prioridad todavía no está conectada en `AcquisitionReportService`/`AcquisitionSpendService`**, queda para cuando haya datos reales que conciliar.
+
+### Sincronización (`MetaAdsSyncService`)
+
+- Cron diario a las 6:00 (Europe/Madrid), mismo patrón que Repetición/Reglas de mensajes/Reenganche, más un disparo manual (`POST /acquisition/meta/sync`).
+- Llama a `GET https://graph.facebook.com/{version}/{adAccountId}/insights?level=campaign&fields=campaign_id,campaign_name,spend,impressions,clicks&time_increment=1&time_range={since,until}`, pidiendo siempre los últimos 3 días (Meta puede seguir ajustando el spend atribuido después del día).
+- No hace nada si `syncEnabled` está en `false` o faltan credenciales — así el cron puede desplegarse ya, antes de que el usuario tenga el token de Meta configurado.
+- Las filas de campañas que no están en el catálogo se cuentan como `unmapped` y se descartan (no se auto-registran, a diferencia de las plantillas de WhatsApp).
+
+### Endpoints nuevos
+
+| Método | Ruta | Rol | Qué hace |
+|---|---|---|---|
+| GET | `/acquisition/meta/campaigns` | ADMIN, SUPPORT | Catálogo campaña de Meta → familia. |
+| POST | `/acquisition/meta/campaigns` | SUPPORT | Alta: `{ metaCampaignId, metaCampaignName?, familyId }`. |
+| PATCH | `/acquisition/meta/campaigns/:id` | SUPPORT | `{ metaCampaignName?, familyId?, active? }`. |
+| DELETE | `/acquisition/meta/campaigns/:id` | SUPPORT | Solo si no tiene gasto sincronizado. |
+| GET | `/acquisition/meta/settings` | SUPPORT | Ajustes (sin el token en claro, solo `accessTokenHint`/`hasAccessToken`). |
+| PATCH | `/acquisition/meta/settings` | SUPPORT | `{ adAccountId?, accessToken?, syncEnabled? }`. El token se cifra al guardar. |
+| POST | `/acquisition/meta/sync` | SUPPORT | Dispara la sincronización a mano, además del cron diario. |
+
+### Requisito externo (lo gestiona el usuario, no Fenix)
+
+Aunque la cuenta de anuncios sea propia, Meta exige una app propia en Meta for Developers (mismo Business Manager), pasar App Review para `ads_read` (y `ads_management` en la Fase 2) y un token de System User. El usuario confirmó el 06/dic/2026 que todavía no lo tiene — por eso `syncEnabled` empieza desactivado y el cron no hace nada hasta que se configure desde `PATCH /acquisition/meta/settings`.
+
+### Pendiente (no implementado en esta fase)
+
+- UI en Fenix-SPA (Configuración > Campañas y familias: nueva pestaña para el catálogo de Meta y los ajustes; Dashboard > Campañas/ROI: mostrar el gasto real cuando exista).
+- Conectar `CampaignDailySpend` como fuente prioritaria en los reportes (`AcquisitionReportService`) y en el formulario de inversión (`AcquisitionSpendService`).
+- Fase 2 (gestión: pausar/reanudar, presupuesto) y Fase 3 (optimización automática) — ver `claude/adr-009-integracion-meta-ads.md`.

@@ -152,3 +152,62 @@ export class AcquisitionReportQueryDto {
   @IsIn(['week', 'day'])
   granularity?: 'week' | 'day';
 }
+
+// ---------------------------------------------------------------------------
+// ADR-009: catalogo campaña de Meta -> familia, y ajustes de la integracion.
+// ---------------------------------------------------------------------------
+
+const META_CAMPAIGN_ID_RE = /^[0-9]{1,30}$/;
+
+export class CreateMetaCampaignMappingDto {
+  @IsString()
+  @Matches(META_CAMPAIGN_ID_RE, {
+    message: 'El ID de campaña de Meta son solo dígitos, tal como aparece en Business Manager',
+  })
+  metaCampaignId: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  metaCampaignName?: string;
+
+  @IsString()
+  @Matches(ENTITY_ID_PATTERN, { message: ENTITY_ID_MESSAGE })
+  familyId: string;
+}
+
+export class UpdateMetaCampaignMappingDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  metaCampaignName?: string;
+
+  @IsOptional()
+  @IsString()
+  @Matches(ENTITY_ID_PATTERN, { message: ENTITY_ID_MESSAGE })
+  familyId?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  active?: boolean;
+}
+
+export class UpdateMetaAdsSettingsDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  adAccountId?: string | null;
+
+  // Token de System User de Meta, en claro SOLO en este DTO de entrada: el
+  // servicio lo cifra antes de guardarlo (CredentialCryptoService) y nunca
+  // se devuelve en las respuestas, solo un hint (ver MetaAdsSettingsService).
+  @IsOptional()
+  @IsString()
+  @MinLength(10)
+  @MaxLength(500)
+  accessToken?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  syncEnabled?: boolean;
+}

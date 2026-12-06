@@ -1707,6 +1707,7 @@ model InvestmentFamily {
   templates   AcquisitionTemplate[]
   spendRates  FamilySpendRate[]
   leadTargets FamilyLeadTarget[]
+  metaCampaigns MetaCampaignMapping[]
 
   @@index([active, sortOrder])
 }
@@ -1789,4 +1790,66 @@ model AcquisitionSettings {
   quoteLabelCode  String?
   updatedByUserId String?
   updatedAt       DateTime @updatedAt
+}
+
+// ---------------------------------------------------------------------------
+// ADR-009 (06/dic/2026): sincronizacion de inversion real y gestion de
+// campañas de Meta Ads, a peticion explicita del usuario. Fase 1 (esta
+// migracion): solo lectura de gasto real via Marketing API Insights. La
+// gestion (pausar/reanudar, presupuesto) es Fase 2 y se añade mas adelante.
+// ---------------------------------------------------------------------------
+
+// Fila unica (id = "default") con la configuracion de la integracion.
+// El token de System User de Meta NUNCA se guarda en claro: se cifra con
+// CredentialCryptoService (la misma pieza que ya cifra las credenciales de
+// YCloud), igual algoritmo (aes-256-gcm) y la misma CREDENTIAL_ENCRYPTION_KEY.
+// syncEnabled empieza en false: el usuario lo activa desde la UI cuando ya
+// tiene el token de Meta configurado.
+model MetaAdsSettings {
+  id                   String    @id @default("default")
+  adAccountId          String?
+  accessTokenEncrypted String?
+  accessTokenHint      String?
+  syncEnabled          Boolean   @default(false)
+  lastSyncedAt         DateTime?
+  lastSyncError        String?
+  updatedByUserId      String?
+  updatedAt            DateTime  @updatedAt
+}
+
+// Catalogo campaña de Meta -> familia (analogo a AcquisitionTemplate, pero
+// para campañas en vez de plantillas de WhatsApp). Pedido del usuario,
+// 06/dic/2026: una campaña de Meta corresponde a una unica familia.
+model MetaCampaignMapping {
+  id               String           @id @default(uuid())
+  metaCampaignId   String           @unique
+  metaCampaignName String?
+  familyId         String
+  family           InvestmentFamily @relation(fields: [familyId], references: [id], onDelete: Cascade)
+  active           Boolean          @default(true)
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+
+  dailySpends CampaignDailySpend[]
+
+  @@index([familyId])
+}
+
+// Gasto real diario por campaña de Meta, traido por el cron de
+// MetaAdsSyncService desde la Insights API. Tiene prioridad sobre el importe
+// manual "vigente desde" de FamilySpendRate cuando existe un dato real para
+// ese dia y esa familia (ver AcquisitionSpendService / AcquisitionReportService,
+// que se actualizan para preferir este dato cuando este disponible).
+model CampaignDailySpend {
+  id          String              @id @default(uuid())
+  mappingId   String
+  mapping     MetaCampaignMapping @relation(fields: [mappingId], references: [id], onDelete: Cascade)
+  date        DateTime            @db.Date
+  spendCents  Int
+  impressions Int?
+  clicks      Int?
+  syncedAt    DateTime            @default(now())
+
+  @@unique([mappingId, date])
+  @@index([date])
 }
