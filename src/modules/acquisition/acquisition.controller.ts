@@ -184,7 +184,9 @@ export class AcquisitionController {
     return this.metaCatalog.deleteMapping(id);
   }
 
-  @Roles(Role.SUPPORT)
+  // GET = ADMIN, igual que el resto de los GET de este controlador
+  // (families/spend/settings/report); solo las mutaciones piden SUPPORT.
+  @Roles(Role.ADMIN)
   @Get('meta/settings')
   getMetaSettings() {
     return this.metaSettings.getSettings();
