@@ -62,9 +62,19 @@ let cache: KnowledgeDataset[] | null = null;
  * eso es un error).
  */
 export function getConfiguredDatasets(): KnowledgeDataset[] {
-  if (cache) return cache;
+  // No se retorna la variable modulo-level `cache` directamente: al estar
+  // tambien reasignada en resetDatasetRegistryCacheForTests(), TypeScript no
+  // puede angostar (narrow) su tipo de `KnowledgeDataset[] | null` a
+  // `KnowledgeDataset[]` dentro de esta funcion (TS2322 en build). Por eso
+  // cada rama arma una variable local ya tipada, la guarda en cache y
+  // retorna la LOCAL, no `cache`.
+  // Copia a una const local: TS no angosta (narrow) una variable `let`
+  // modulo-level que tambien se reasigna en otra funcion del archivo
+  // (resetDatasetRegistryCacheForTests), asi que se narrowea la copia.
+  const cached = cache;
+  if (cached) return cached;
 
-  const fromEnvVars = CATALOG.map((entry) => ({
+  const fromEnvVars: KnowledgeDataset[] = CATALOG.map((entry) => ({
     key: entry.key,
     name: entry.name,
     description: entry.description,
@@ -73,7 +83,7 @@ export function getConfiguredDatasets(): KnowledgeDataset[] {
 
   if (fromEnvVars.length > 0) {
     cache = fromEnvVars;
-    return cache;
+    return fromEnvVars;
   }
 
   const raw = process.env.DIFY_KNOWLEDGE_DATASETS_JSON;
@@ -87,7 +97,7 @@ export function getConfiguredDatasets(): KnowledgeDataset[] {
     if (!Array.isArray(parsed)) {
       throw new Error('DIFY_KNOWLEDGE_DATASETS_JSON debe ser un array de datasets');
     }
-    cache = (parsed as Array<Record<string, unknown>>)
+    const fromJson: KnowledgeDataset[] = (parsed as Array<Record<string, unknown>>)
       .filter((item) => typeof item.id === 'string' && typeof item.key === 'string')
       .map((item) => ({
         id: String(item.id),
@@ -95,11 +105,12 @@ export function getConfiguredDatasets(): KnowledgeDataset[] {
         name: typeof item.name === 'string' ? item.name : String(item.key),
         description: typeof item.description === 'string' ? item.description : null,
       }));
-    return cache;
+    cache = fromJson;
+    return fromJson;
   }
 
   cache = [];
-  return cache;
+  return [];
 }
 
 /** Solo para tests: limpia el cache en memoria entre casos. */
