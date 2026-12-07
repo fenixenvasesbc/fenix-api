@@ -172,3 +172,24 @@ terminal:
    (el backend lo cifra con `CredentialCryptoService` antes de persistirlo).
 
 Requiere `curl` y `python3` en el sistema donde se ejecuta. No requiere `jq`.
+
+
+### Configurar el token via .env en vez del endpoint cifrado (07/dic/2026)
+
+A pedido del usuario, para no tener que pasar por el script interactivo ni
+por un endpoint, `MetaAdsSettingsService` ahora soporta credenciales por
+variable de entorno como atajo:
+
+- `META_ADS_AD_ACCOUNT_ID`: Ad Account ID de Meta (sin el prefijo `act_`).
+- `META_ADS_ACCESS_TOKEN`: token del System User.
+- `META_ADS_SYNC_ENABLED=false` (opcional): desactiva la sincronizacion sin
+  borrar el token del .env.
+
+Prioridad: si hay algo guardado en la tabla `MetaAdsSettings` (vendria de la
+futura UI o del script `set-meta-ads-token.sh`), la BD manda sobre el .env.
+Si no hay nada en BD, se usa el .env. `GET /acquisition/meta/settings` indica
+el origen activo en el campo `source` (`db` | `env` | `none`).
+
+El script `set-meta-ads-token.sh` y el endpoint `PATCH /acquisition/meta/settings`
+siguen disponibles (utiles si en el futuro se agrega una UI o se quiere rotar
+el token sin reiniciar el servidor), pero ya no son el unico camino.
