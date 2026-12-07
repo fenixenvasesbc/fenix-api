@@ -155,3 +155,20 @@ Aunque la cuenta de anuncios sea propia, Meta exige una app propia en Meta for D
 - UI en Fenix-SPA (Configuración > Campañas y familias: nueva pestaña para el catálogo de Meta y los ajustes; Dashboard > Campañas/ROI: mostrar el gasto real cuando exista).
 - Conectar `CampaignDailySpend` como fuente prioritaria en los reportes (`AcquisitionReportService`) y en el formulario de inversión (`AcquisitionSpendService`).
 - Fase 2 (gestión: pausar/reanudar, presupuesto) y Fase 3 (optimización automática) — ver `claude/adr-009-integracion-meta-ads.md`.
+
+
+### Cargar el token de Meta Ads sin exponerlo (06/dic/2026)
+
+Para que el token del System User de Meta nunca pase por un chat de IA ni
+quede en el historial de la shell, se agrego `scripts/set-meta-ads-token.sh`.
+Es un script interactivo que el usuario ejecuta el mismo en su propia
+terminal:
+
+1. Pide la URL de la API de Fenix y credenciales de un usuario SUPPORT/ADMIN,
+   hace login contra `POST /auth/login` y obtiene un `accessToken`.
+2. Pide el Ad Account ID de Meta y el token de System User (con `read -s`,
+   nunca se imprime en pantalla).
+3. Llama a `PATCH /acquisition/meta/settings` con ese token para guardarlo
+   (el backend lo cifra con `CredentialCryptoService` antes de persistirlo).
+
+Requiere `curl` y `python3` en el sistema donde se ejecuta. No requiere `jq`.
