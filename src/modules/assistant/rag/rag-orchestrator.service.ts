@@ -1,6 +1,7 @@
 import { Injectable, Logger, BadRequestException } from '@nestjs/common';
 import { DifyClient } from '../dify.client';
 import { RagLlmClient } from './rag-llm.client';
+import { getConfiguredDatasets } from './dataset-registry';
 
 /**
  * Orquestador RAG nativo de Fenix: reimplementa en código propio (fenix-api)
@@ -452,29 +453,30 @@ export class RagOrchestratorService {
   private getDatasetsConfig(): Partial<Record<SourceKey, string>> {
     if (this.datasetsConfigCache) return this.datasetsConfigCache;
 
-    const raw = process.env.DIFY_KNOWLEDGE_DATASETS_JSON;
-    if (!raw) {
-      throw new BadRequestException(
-        'Falta configurar DIFY_KNOWLEDGE_DATASETS_JSON (JSON con los dataset_id de Dify por fuente)',
-      );
-    }
-
-    let parsed: unknown;
+    // 07/dic/2026: el parseo de DIFY_KNOWLEDGE_DATASETS_JSON se movio a
+    // dataset-registry.ts (compartido con AssistantService), que ahora
+    // prioriza una variable de entorno por dataset (DIFY_DATASET_*) porque
+    // el JSON unico supera el limite de 256 caracteres de algunos paneles
+    // de hosting.
+    let datasets: ReturnType<typeof getConfiguredDatasets>;
     try {
-      parsed = JSON.parse(raw);
-    } catch {
-      throw new BadRequestException('DIFY_KNOWLEDGE_DATASETS_JSON no es un JSON válido');
-    }
-
-    if (!Array.isArray(parsed)) {
+      datasets = getConfiguredDatasets();
+    } catch (error) {
       throw new BadRequestException(
-        'DIFY_KNOWLEDGE_DATASETS_JSON debe ser un array de datasets [{id, key, name, description}]',
+        error instanceof Error
+          ? error.message
+          : 'DIFY_KNOWLEDGE_DATASETS_JSON no es un JSON válido',
+      );
+    }
+    if (datasets.length === 0) {
+      throw new BadRequestException(
+        'Falta configurar los datasets de Dify (DIFY_DATASET_BASE_AGENTE, DIFY_DATASET_CATALOGO_MEDIDAS, DIFY_DATASET_OPERACIONES_FACTURACION, DIFY_DATASET_PRODUCTO_IMPRESION, o DIFY_KNOWLEDGE_DATASETS_JSON)',
       );
     }
 
-    // El "key" que usa el JSON real (kebab-case, definido fuera de este
-    // código) no coincide con las claves internas del orquestador
-    // (snake_case, ver SourceKey) — se mapean explícitamente aquí.
+    // El "key" que usa el catalogo (kebab-case) no coincide con las claves
+    // internas del orquestador (snake_case, ver SourceKey) — se mapean
+    // explícitamente aquí.
     const keyMap: Record<string, SourceKey> = {
       'catalogo-medidas': 'catalogo_medidas',
       'producto-impresion': 'producto_impresion',
@@ -483,13 +485,10 @@ export class RagOrchestratorService {
     };
 
     const config: Partial<Record<SourceKey, string>> = {};
-    for (const entry of parsed as Array<Record<string, unknown>>) {
-      const rawKey = typeof entry?.key === 'string' ? entry.key : null;
-      const datasetId = typeof entry?.id === 'string' ? entry.id : null;
-      if (!rawKey || !datasetId) continue;
-      const sourceKey = keyMap[rawKey];
+    for (const dataset of datasets) {
+      const sourceKey = keyMap[dataset.key];
       if (!sourceKey) continue; // entrada desconocida, se ignora
-      config[sourceKey] = datasetId;
+      config[sourceKey] = dataset.id;
     }
 
     this.datasetsConfigCache = config;

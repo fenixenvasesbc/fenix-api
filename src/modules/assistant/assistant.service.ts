@@ -21,6 +21,7 @@ import { DifyClient, DifyRequestError } from './dify.client';
 import { PDFParse } from 'pdf-parse';
 import { AssistantKnowledgeTransformService } from './assistant-knowledge-transform.service';
 import { RagOrchestratorService } from './rag/rag-orchestrator.service';
+import { getConfiguredDatasets as getConfiguredDatasetsFromRegistry } from './rag/dataset-registry';
 
 type AuthUser = {
   userId: string;
@@ -1311,34 +1312,27 @@ export class AssistantService {
     }
   }
 
+  // 07/dic/2026: el parseo del JSON de datasets se movio a dataset-registry.ts
+  // (compartido con RagOrchestratorService) para poder leer cada dataset
+  // desde su propia variable de entorno (DIFY_DATASET_*) en vez de un unico
+  // DIFY_KNOWLEDGE_DATASETS_JSON que supera el limite de 256 caracteres por
+  // variable de algunos paneles de hosting. Se mantiene DIFY_KNOWLEDGE_DATASET_ID
+  // como ultimo fallback (instalacion de un solo dataset).
   private getConfiguredDatasets() {
-    const raw = process.env.DIFY_KNOWLEDGE_DATASETS_JSON;
-    if (raw) {
-      try {
-        const parsed = JSON.parse(raw) as Array<{
-          id?: unknown;
-          name?: unknown;
-          key?: unknown;
-          description?: unknown;
-        }>;
-        return parsed
-          .filter((item) => typeof item.id === 'string' && typeof item.name === 'string')
-          .map((item) => ({
-            id: String(item.id),
-            name: String(item.name),
-            key: typeof item.key === 'string' ? item.key : String(item.id),
-            description:
-              typeof item.description === 'string' ? item.description : null,
-          }));
-      } catch {
-        throw new BadRequestException('DIFY_KNOWLEDGE_DATASETS_JSON is invalid JSON');
-      }
+    let fromRegistry: ReturnType<typeof getConfiguredDatasetsFromRegistry>;
+    try {
+      fromRegistry = getConfiguredDatasetsFromRegistry();
+    } catch (error) {
+      throw new BadRequestException(
+        error instanceof Error ? error.message : 'DIFY_KNOWLEDGE_DATASETS_JSON is invalid JSON',
+      );
     }
+    if (fromRegistry.length > 0) return fromRegistry;
 
     const datasetId = process.env.DIFY_KNOWLEDGE_DATASET_ID;
     if (!datasetId) {
       throw new BadRequestException(
-        'DIFY_KNOWLEDGE_DATASETS_JSON or DIFY_KNOWLEDGE_DATASET_ID is missing',
+        'DIFY_DATASET_* (o DIFY_KNOWLEDGE_DATASETS_JSON) or DIFY_KNOWLEDGE_DATASET_ID is missing',
       );
     }
 
