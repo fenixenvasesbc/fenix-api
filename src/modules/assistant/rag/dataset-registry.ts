@@ -74,12 +74,23 @@ export function getConfiguredDatasets(): KnowledgeDataset[] {
   const cached = cache;
   if (cached) return cached;
 
-  const fromEnvVars: KnowledgeDataset[] = CATALOG.map((entry) => ({
-    key: entry.key,
-    name: entry.name,
-    description: entry.description,
-    id: process.env[entry.envVar]?.trim(),
-  })).filter((entry): entry is KnowledgeDataset => Boolean(entry.id));
+  // Bucle explicito en vez de map+filter con un type predicate: el
+  // predicado `entry is KnowledgeDataset` fallaba el build (TS2322,
+  // description string vs string | null) porque el objeto intermedio
+  // tenia `description` tipado como `string` (de CATALOG) en vez de
+  // `string | null` (de KnowledgeDataset). Asi se evita del todo esa
+  // discrepancia de tipos.
+  const fromEnvVars: KnowledgeDataset[] = [];
+  for (const entry of CATALOG) {
+    const id = process.env[entry.envVar]?.trim();
+    if (!id) continue;
+    fromEnvVars.push({
+      id,
+      key: entry.key,
+      name: entry.name,
+      description: entry.description,
+    });
+  }
 
   if (fromEnvVars.length > 0) {
     cache = fromEnvVars;
