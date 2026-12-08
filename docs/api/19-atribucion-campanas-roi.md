@@ -129,7 +129,7 @@ Pedido explícito del usuario: sincronizar la inversión real de Meta Ads y, en 
 
 ### Sincronización (`MetaAdsSyncService`)
 
-- Cron diario a las 6:00 (Europe/Madrid), mismo patrón que Repetición/Reglas de mensajes/Reenganche, más un disparo manual (`POST /acquisition/meta/sync`).
+- Cron a las 6:00 y 11:00 (Europe/Madrid, pedido del usuario 08/dic/2026), mismo patrón que Repetición/Reglas de mensajes/Reenganche, más un disparo manual (`POST /acquisition/meta/sync`).
 - Llama a `GET https://graph.facebook.com/{version}/{adAccountId}/insights?level=campaign&fields=campaign_id,campaign_name,spend,impressions,clicks&time_increment=1&time_range={since,until}`, pidiendo siempre los últimos 3 días (Meta puede seguir ajustando el spend atribuido después del día).
 - No hace nada si `syncEnabled` está en `false` o faltan credenciales — así el cron puede desplegarse ya, antes de que el usuario tenga el token de Meta configurado.
 - Las filas de campañas que no están en el catálogo se cuentan como `unmapped` y se descartan (no se auto-registran, a diferencia de las plantillas de WhatsApp).

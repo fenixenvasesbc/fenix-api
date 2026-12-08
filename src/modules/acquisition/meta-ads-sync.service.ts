@@ -66,7 +66,10 @@ export class MetaAdsSyncService {
     private readonly httpService: HttpService,
   ) {}
 
-  @Cron('0 6 * * *', { timeZone: 'Europe/Madrid' })
+  // Pedido del usuario, 08/dic/2026: ademas de las 6:00, correr tambien a
+  // las 11:00 (Europe/Madrid), para no depender solo del disparo manual
+  // durante la mañana.
+  @Cron('0 6,11 * * *', { timeZone: 'Europe/Madrid' })
   async run(): Promise<void> {
     await runCronWithSummary(this.logger, 'meta-ads-sync', (stats) => this.execute(stats));
   }
