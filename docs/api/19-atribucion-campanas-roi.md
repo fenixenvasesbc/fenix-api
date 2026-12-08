@@ -115,7 +115,7 @@ Primera respuesta: el primer mensaje entrante anterior al boceto y, si el lead t
 ## UI (Fenix-SPA)
 
 - **Dashboard > Campañas / ROI** (ADMIN y SUPPORT): botones Semanal / Diaria y flechas por semana (martes–lunes; por defecto la última cerrada). Resumen del periodo (inversión total, mensajes, €/mensaje frente al objetivo, presupuestos, bocetos, aprobados); detalle por familia o país con mensajes, inversión, €/mensaje (rojo/verde), objetivo, presupuestos, % msg→presupuesto, bocetos, % msg→boceto, €/boceto, aprobados, % boceto→aprobado y €/aprobado; evolución por semana o día de la métrica elegida; diálogo "Inversión y objetivos" (importe diario y objetivo por familia a partir de una fecha, precargados; solo se guarda lo que cambia); tiempos de conversión.
-- **Configuración > Campañas y familias** (solo SUPPORT): etiqueta de presupuesto enviado; familias (crear, editar, activar) y equivalencias plantilla → familia (añadir con recuperación del histórico, asignar pendientes, mover, borrar si no tiene datos).
+- **Configuración > Campañas y familias** (solo SUPPORT): etiqueta de presupuesto enviado; familias (crear, editar, activar) y equivalencias plantilla → familia (añadir con recuperación del histórico, asignar pendientes, mover, borrar si no tiene datos). Meta Ads (ADR-009): estado de la cuenta/token configurados y botón "Sincronizar ahora".
 
 ## ADR-009 (06/dic/2026): integración con Meta Ads — Fase 1 (sincronizar gasto real)
 
@@ -152,7 +152,7 @@ Aunque la cuenta de anuncios sea propia, Meta exige una app propia en Meta for D
 
 ### Pendiente (no implementado en esta fase)
 
-- UI en Fenix-SPA (Configuración > Campañas y familias: nueva pestaña para el catálogo de Meta y los ajustes; Dashboard > Campañas/ROI: mostrar el gasto real cuando exista).
+- UI en Fenix-SPA para el catálogo de campaña→familia (tabla de `MetaCampaignMapping`, alta/edición/borrado) y para `onlyActiveInMeta` (ocultar inactivas, ordenar por precio del mensaje). Lo único agregado hasta ahora (08/dic/2026) es el botón "Sincronizar ahora" en Configuración > Campañas y familias (`MetaSyncSetting` en `acquisition-catalog-panel.tsx`), que muestra el estado de la cuenta/token configurados y dispara `POST /acquisition/meta/sync` sin esperar al cron. Dashboard > Campañas/ROI: mostrar el gasto real cuando exista.
 - Conectar `CampaignDailySpend` como fuente prioritaria en los reportes (`AcquisitionReportService`) y en el formulario de inversión (`AcquisitionSpendService`).
 - Fase 2 (gestión: pausar/reanudar, presupuesto) y Fase 3 (optimización automática) — ver `claude/adr-009-integracion-meta-ads.md`.
 
