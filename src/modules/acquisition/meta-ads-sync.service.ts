@@ -1,6 +1,7 @@
 import { HttpService } from '@nestjs/axios';
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
+import { isAxiosError } from 'axios';
 import { firstValueFrom } from 'rxjs';
 import { PrismaService } from '../../prisma/prisma.service';
 import { MetaAdsSettingsService } from './meta-ads-settings.service';
@@ -11,6 +12,26 @@ import {
   errorStack,
   runCronWithSummary,
 } from 'src/common/utils/logging';
+
+/**
+ * El mensaje generico de axios ("Request failed with status code 400") no
+ * sirve para diagnosticar nada: el detalle real que explica el 400/401 lo
+ * manda Meta en el body de la respuesta (error.message, a veces
+ * error.error_user_msg es mas legible para el usuario final). Si no es un
+ * error de axios con ese body, cae al mensaje generico de siempre.
+ */
+function metaErrorMessage(e: unknown): string {
+  if (isAxiosError(e)) {
+    const metaError = (e.response?.data as { error?: { message?: string; error_user_msg?: string; code?: number; error_subcode?: number } } | undefined)
+      ?.error;
+    if (metaError?.message) {
+      const detail = metaError.error_user_msg ? ` (${metaError.error_user_msg})` : '';
+      const code = metaError.code !== undefined ? ` [code ${metaError.code}${metaError.error_subcode ? `/${metaError.error_subcode}` : ''}]` : '';
+      return `${metaError.message}${detail}${code}`;
+    }
+  }
+  return errorMessage(e);
+}
 
 type MetaInsightsRow = {
   campaign_id: string;
@@ -100,8 +121,9 @@ export class MetaAdsSyncService {
     try {
       rows = await this.fetchInsights(credentials.adAccountId, credentials.accessToken);
     } catch (e) {
-      this.logger.error(`Fallo llamando a Meta Insights: ${errorMessage(e)}`, errorStack(e));
-      await this.settings.recordSyncResult({ ok: false, error: errorMessage(e) });
+      const message = metaErrorMessage(e);
+      this.logger.error(`Fallo llamando a Meta Insights: ${message}`, errorStack(e));
+      await this.settings.recordSyncResult({ ok: false, error: message });
       bump(stats, 'failed');
       return;
     }
@@ -137,7 +159,8 @@ export class MetaAdsSyncService {
     } catch (e) {
       // No tiramos abajo toda la corrida por esto: el gasto ya se guardo
       // arriba. Solo lo dejamos anotado en el resumen del cron.
-      this.logger.error(`Fallo trayendo effective_status de Meta: ${errorMessage(e)}`, errorStack(e));
+      const message = metaErrorMessage(e);
+      this.logger.error(`Fallo trayendo effective_status de Meta: ${message}`, errorStack(e));
       bump(stats, 'statusFailed');
     }
 
