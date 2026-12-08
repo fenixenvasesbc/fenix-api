@@ -207,7 +207,13 @@ export class MetaAdsSyncService {
     const since = new Date(until);
     since.setDate(since.getDate() - this.SYNC_WINDOW_DAYS);
 
-    const url = `https://graph.facebook.com/${this.apiVersion}/${adAccountId}/insights`;
+    // El Ad Account ID se guarda SIN el prefijo "act_" (asi lo pide el
+    // usuario copiarlo desde Meta Ads Manager, ver docs), pero el endpoint
+    // de Insights de la Marketing API si lo exige en la URL -- sin esto,
+    // Meta devuelve 400 (bug encontrado el 08/dic/2026 al probar
+    // "Sincronizar ahora" por primera vez con datos reales).
+    const actId = adAccountId.startsWith('act_') ? adAccountId : `act_${adAccountId}`;
+    const url = `https://graph.facebook.com/${this.apiVersion}/${actId}/insights`;
     const response = await firstValueFrom(
       this.httpService.get<{ data: MetaInsightsRow[] }>(url, {
         params: {
