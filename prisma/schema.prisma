@@ -1830,6 +1830,13 @@ model MetaCampaignMapping {
   createdAt        DateTime         @default(now())
   updatedAt        DateTime         @updatedAt
 
+  // Estado de entrega real en Meta (effective_status: ACTIVE, PAUSED,
+  // ARCHIVED, etc.), traido por MetaAdsSyncService en cada corrida del cron
+  // (pedido del usuario, 07/dic/2026: no listar campañas que no esten
+  // activas en Meta). null hasta la primera sincronizacion.
+  metaEffectiveStatus String?
+  metaStatusSyncedAt  DateTime?
+
   dailySpends CampaignDailySpend[]
 
   @@index([familyId])

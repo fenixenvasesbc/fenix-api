@@ -157,10 +157,13 @@ export class AcquisitionController {
   // Mismo criterio de roles que el resto del catalogo: solo SUPPORT gestiona
   // el catalogo y las credenciales; ADMIN solo lee (igual que families).
 
+  // Pedido del usuario, 07/dic/2026: ?onlyActiveInMeta=true oculta las
+  // campañas que el ultimo sync marco como no-ACTIVE en Meta y ordena el
+  // resto de mejor a peor por precio del mensaje (coste por lead).
   @Roles(Role.ADMIN)
   @Get('meta/campaigns')
-  async listMetaCampaigns() {
-    return { data: await this.metaCatalog.listMappings() };
+  async listMetaCampaigns(@Query('onlyActiveInMeta') onlyActiveInMeta?: string) {
+    return { data: await this.metaCatalog.listMappings({ onlyActiveInMeta: onlyActiveInMeta === 'true' }) };
   }
 
   @Roles(Role.SUPPORT)

@@ -21,6 +21,11 @@ type MetaInsightsRow = {
   date_start: string;
 };
 
+type MetaCampaignStatus = {
+  id: string;
+  effective_status?: string;
+};
+
 /**
  * ADR-009, Fase 1 (pedido del usuario, 06/dic/2026): trae el gasto real
  * diario de Meta Ads (Marketing API Insights) y lo guarda en
@@ -38,12 +43,22 @@ type MetaInsightsRow = {
  * no hace nada (ver MetaAdsSettingsService.getDecryptedCredentials) -- así
  * el cron puede desplegarse ya, antes de que el usuario tenga el token de
  * Meta configurado.
+ *
+ * Pedido del usuario, 07/dic/2026: ademas del gasto, en cada corrida se trae
+ * el effective_status actual de cada campaña mapeada (ACTIVE, PAUSED,
+ * ARCHIVED, etc.) y se guarda en MetaCampaignMapping.metaEffectiveStatus,
+ * para que el catalogo pueda ocultar las que no esten activas en Meta (ver
+ * MetaAdsCatalogService.listMappings).
  */
 @Injectable()
 export class MetaAdsSyncService {
   private readonly logger = new Logger(MetaAdsSyncService.name);
   private readonly apiVersion = process.env.META_ADS_API_VERSION ?? 'v21.0';
   private readonly SYNC_WINDOW_DAYS = 3;
+  // Graph API soporta pedir muchos ids en un solo GET /?ids=... ; nos
+  // quedamos en un tamaño de lote conservador para no toparnos con límites
+  // de longitud de URL si el catálogo crece mucho.
+  private readonly STATUS_BATCH_SIZE = 50;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -114,7 +129,48 @@ export class MetaAdsSyncService {
       bump(stats, 'synced');
     }
 
+    try {
+      await this.syncEffectiveStatuses(mappings, credentials.accessToken, stats);
+    } catch (e) {
+      // No tiramos abajo toda la corrida por esto: el gasto ya se guardo
+      // arriba. Solo lo dejamos anotado en el resumen del cron.
+      this.logger.error(`Fallo trayendo effective_status de Meta: ${errorMessage(e)}`, errorStack(e));
+      bump(stats, 'statusFailed');
+    }
+
     await this.settings.recordSyncResult({ ok: true });
+  }
+
+  /**
+   * Trae el effective_status de cada campaña mapeada y lo guarda. Se hace
+   * en lotes con GET /{api_version}/?ids=id1,id2,...&fields=effective_status
+   * (no requiere el ad account, Meta resuelve cada id directamente).
+   */
+  private async syncEffectiveStatuses(
+    mappings: { id: string; metaCampaignId: string }[],
+    accessToken: string,
+    stats: CronRunStats,
+  ): Promise<void> {
+    const now = new Date();
+    for (let i = 0; i < mappings.length; i += this.STATUS_BATCH_SIZE) {
+      const batch = mappings.slice(i, i + this.STATUS_BATCH_SIZE);
+      const ids = batch.map((m) => m.metaCampaignId).join(',');
+      const url = `https://graph.facebook.com/${this.apiVersion}/`;
+      const response = await firstValueFrom(
+        this.httpService.get<Record<string, MetaCampaignStatus>>(url, {
+          params: { ids, fields: 'id,effective_status', access_token: accessToken },
+        }),
+      );
+      const byId = response.data ?? {};
+      for (const m of batch) {
+        const status = byId[m.metaCampaignId]?.effective_status ?? null;
+        await this.prisma.metaCampaignMapping.update({
+          where: { id: m.id },
+          data: { metaEffectiveStatus: status, metaStatusSyncedAt: now },
+        });
+        bump(stats, 'statusSynced');
+      }
+    }
   }
 
   private async fetchInsights(

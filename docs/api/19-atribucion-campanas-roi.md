@@ -193,3 +193,82 @@ el origen activo en el campo `source` (`db` | `env` | `none`).
 El script `set-meta-ads-token.sh` y el endpoint `PATCH /acquisition/meta/settings`
 siguen disponibles (utiles si en el futuro se agrega una UI o se quiere rotar
 el token sin reiniciar el servidor), pero ya no son el unico camino.
+
+
+### Mapeo completo del catálogo y listado activas/precio del mensaje (07-08/dic/2026)
+
+Pedido del usuario: "mapea todas las campañas que correspondan a mis landing
+en el sistema, incluso aunque no estén activas" y "cuando la campaña no esté
+activa no la muestre en el listado y que los organice de mejor a peor
+respecto al precio del mensaje".
+
+**Catálogo cargado (20 mapeos, vía `POST /acquisition/meta/campaigns` con una
+sesión SUPPORT, no por DB directa):**
+
+| País | Familias mapeadas |
+|---|---|
+| ES | CE con Asa, Caja Envío, Pizza, Combo, Bolsas de Papel, Hamburguesas, Antigrasa, Vasos, Tartas, **Caja Envío Negra (familia nueva)** |
+| FR | Pizza Francia, Antigrasa Francia, Vasos Francia, Caja Envío Francia, **Caja Envío Negra Francia (familia nueva)** |
+| IT | Antigrasa Italia, Caja Envío Italia, Vasos Italia, Combo Italia |
+| CH | Caja Envío Suiza, Vasos Suiza |
+
+Convención de nombres en Meta Ads Manager descubierta en este trabajo:
+prefijo `FR_`/`IT_`/`SZ_` (Suiza, no `CH_`) delante de `Campaña Conversión -
+<variante>`; sin prefijo = España. Se encontraron además campañas sin
+familia correspondiente — **no se cargaron**, por pedido del usuario:
+`FR_Bolsas Papel`, `FR_Combo`, `FR_Palas`, `FR_Panini` (desactivadas, sin
+familia FR equivalente) y `WHATSAPP PIZZA R` / `Mensajes Pizza Video Nuevo` /
+`NUEVO VIDEO PIZZA MENSAJES` (campañas de mensajería, no de landing).
+
+Casos especiales decididos con el usuario:
+- `FR_Campaña Conversión - CE Negras` y `Campaña Conversión - CE Negra` (sin
+  prefijo) son una variante de color de la caja de envío, sin lanzar
+  (0 € de gasto histórico). Se creó una familia nueva para cada país
+  (`LANDING CAJA ENVIO NEGRA FRANCIA`, `LANDING CAJA ENVIO NEGRA`) en vez de
+  reusar la familia de Caja Envío existente.
+- `LANDING PIZZA ITALIA` queda **sin campaña mapeada**: no existe ninguna
+  campaña `IT_Pizza` ni variante en Meta Ads Manager a la fecha.
+- `DE_Campaña Conversión - CE` (Alemania) queda **fuera del catálogo**: es la
+  única campaña con prefijo `DE_`, desactivada y sin gasto histórico, y no
+  existe ninguna familia para Alemania en Fenix todavía.
+
+**`metaEffectiveStatus` (migración `20261208100000_meta_campaign_effective_status`):**
+nuevas columnas `metaEffectiveStatus` y `metaStatusSyncedAt` en
+`MetaCampaignMapping`. `MetaAdsSyncService` las sincroniza en cada corrida
+(además del gasto), con `GET https://graph.facebook.com/{version}/?ids=id1,id2,...&fields=id,effective_status`
+en lotes de 50 ids — no requiere el ad account, Meta resuelve cada
+campaign id directamente. Si esta llamada falla, no tira abajo el resto del
+sync (el gasto ya se guardó); queda anotado como `statusFailed` en el
+resumen del cron.
+
+**`GET /acquisition/meta/campaigns?onlyActiveInMeta=true`:** con ese query
+param, `MetaAdsCatalogService.listMappings` (a) descarta las campañas cuyo
+`metaEffectiveStatus` ya se sincronizó y no es `ACTIVE` (las que nunca se
+sincronizaron se mantienen visibles, para no esconder campañas nuevas por
+error) y (b) ordena las restantes de mejor a peor por "precio del mensaje":
+gasto de esa campaña en los últimos 30 días (`CampaignDailySpend`) dividido
+entre los leads de **su familia** en la misma ventana (`LeadAcquisitionTouch`
+vía `AcquisitionTemplate` — Fenix no atribuye leads a campaña individual,
+solo a familia, misma aproximación que ya usa `AcquisitionReportService`).
+Sin el query param, el comportamiento no cambia (orden `active desc, nombre
+asc`, sin filtrar). Todavía no hay UI en Fenix-SPA que use este parámetro.
+
+### Pendiente: notificaciones automáticas de Meta (webhooks) (07/dic/2026)
+
+El usuario preguntó si Meta ofrece alguna forma de enterarse automáticamente
+de cambios (campañas nuevas, cambios de estado) en vez de depender solo del
+polling diario. Investigación: Meta agregó en 2026 un endpoint unificado de
+webhooks de anuncios con más de 88 tipos de notificación, incluyendo
+`event_type: OBJECT_CREATED` filtrado a `entity_type: CAMPAIGN` (avisa
+cuando se crea una campaña nueva) y campos de `ad_account` como
+`effective_status`, `ad_recommendations`, `in_process_ad_objects`,
+`with_issues_ad_objects`, `creative_fatigue`. **Importante:** estas
+notificaciones NO incluyen valores de gasto/métricas — siguen siendo solo
+avisos de que "algo cambió"; el polling diario a Insights API sigue siendo
+necesario para traer los números reales. Meta no dio fecha de deprecación
+del polling ("sigue funcionando por ahora").
+
+**Decisión del usuario (07/dic/2026): queda anotado, no se implementa en
+esta fase.** Si en el futuro se implementa, serviría sobre todo para avisar
+de campañas nuevas sin depender de que alguien revise Meta Ads Manager a
+mano — el gasto seguiría viniendo del cron existente.
