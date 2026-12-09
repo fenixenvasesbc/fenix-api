@@ -129,6 +129,51 @@ nativos, PDFs de alta resolucion, mockups en video corto) sin acercarse a
 un uso de RAM peligroso por subida. `/media/upload` (YCloud) no se
 modifico.
 
+## Tipos de archivo permitidos en bocetos (`POST /media/upload-internal`)
+
+`MediaUploadService.uploadInternal()` valida el tipo contra un allowlist
+propio (`allowedInternalMimeTypes`) -- no hay `fileFilter` de Multer ni
+validacion de tipo en la SPA (`design-request-attachment-picker.tsx` no
+tiene atributo `accept` ni valida nada antes de subir), asi que esta
+funcion es el unico punto de control.
+
+### Fix 09/dic/2026 (pedido explicito del usuario): aceptar .EPS, .AI, .PSD y .SVG
+
+El modulo de bocetos recibe entregas de disenio que llegan nativas en
+estos formatos (mockups en Photoshop/Illustrator, logos vectoriales) y
+el allowlist no los contemplaba -- se agregaron:
+
+- `image/svg+xml` (SVG)
+- `image/vnd.adobe.photoshop`, `application/x-photoshop`,
+  `application/photoshop`, `image/x-psd` (PSD)
+- `application/postscript`, `application/illustrator`,
+  `application/vnd.adobe.illustrator` (AI)
+- `image/eps`, `image/x-eps`, `application/eps` (EPS; el `.ai` clasico
+  tambien es PostScript y puede llegar con `application/postscript`)
+
+El navegador/SO no reporta el mimetype de PSD/AI/EPS de forma
+consistente -- es comun que lleguen como `application/octet-stream` o
+con `mimetype` vacio, a diferencia de SVG que si es confiable
+(`image/svg+xml`). Por eso se agrego ademas un fallback por
+**extension** (`DESIGN_FILE_EXTENSIONS = ['.eps', '.ai', '.psd',
+'.svg']`): si el mimetype no esta en el allowlist pero el nombre
+original del archivo (`file.originalname`) termina en una de estas
+extensiones, igual se acepta. Es la unica senial confiable que queda
+para esos formatos.
+
+No hizo falta tocar nada mas:
+
+- `MessageMediaService.resolveExtension()` ya deriva la extension de
+  `fileName`/`originalname` primero (regex), antes de caer a mapeo por
+  mimetype -- estos archivos ya se guardaban con la extension correcta
+  si lograban pasar el allowlist.
+- `mapMimeToMessageType()` ya default-ea cualquier mimetype no
+  reconocido a `MessageType.DOCUMENT` sin romper; SVG (`image/svg+xml`)
+  cae en la rama `image/*` y se beneficia del preview de miniatura ya
+  existente en el selector de adjuntos de la SPA.
+- El limite de tamano (300MB, ver seccion anterior) ya cubre con
+  margen estos formatos.
+
 ## Variables de entorno
 
 ```env

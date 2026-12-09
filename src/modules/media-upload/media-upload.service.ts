@@ -166,6 +166,23 @@ export class MediaUploadService {
       'image/png',
       'image/webp',
       'image/gif',
+      'image/svg+xml',
+      // PSD/AI/EPS (pedido explicito del usuario, 09/dic/2026: archivos de
+      // diseno nativos). El navegador/SO no es consistente reportando el
+      // mimetype de estos formatos (muchas combinaciones mandan
+      // 'application/octet-stream' o el campo vacio en vez de esto), asi
+      // que ademas se acepta por EXTENSION mas abajo (DESIGN_FILE_EXTENSIONS)
+      // cuando el mimetype no es ninguno de los reconocidos.
+      'image/vnd.adobe.photoshop',
+      'application/x-photoshop',
+      'application/photoshop',
+      'image/x-psd',
+      'application/postscript', // .ai y .eps clasicos (PostScript)
+      'application/illustrator',
+      'application/vnd.adobe.illustrator',
+      'image/eps',
+      'image/x-eps',
+      'application/eps',
       'video/mp4',
       'video/webm',
       'video/3gpp',
@@ -188,7 +205,16 @@ export class MediaUploadService {
       'application/vnd.openxmlformats-officedocument.presentationml.presentation',
     ];
 
-    if (!allowedInternalMimeTypes.includes(file.mimetype)) {
+    // Extensiones de archivos de diseno cuyo mimetype el navegador/SO no
+    // reporta de forma confiable (ver comentario arriba). Si el mimetype no
+    // esta en la allowlist pero la extension es una de estas, se acepta
+    // igual -- es la unica senial confiable que queda para estos formatos.
+    const DESIGN_FILE_EXTENSIONS = ['.eps', '.ai', '.psd', '.svg'];
+    const hasAllowedDesignExtension = DESIGN_FILE_EXTENSIONS.some((ext) =>
+      file.originalname?.toLowerCase().endsWith(ext),
+    );
+
+    if (!allowedInternalMimeTypes.includes(file.mimetype) && !hasAllowedDesignExtension) {
       throw new BadRequestException(`Unsupported file type: ${file.mimetype}`);
     }
 
