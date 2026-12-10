@@ -32,6 +32,7 @@
     "ycloud:sync-reengagement-templates": "ts-node src/scripts/sync-reengagement-templates-from-ycloud.ts",
     "templates:backfill-global": "ts-node src/scripts/backfill-global-templates.ts",
     "campaigns:backfill-responses": "ts-node src/scripts/backfill-lead-campaign-responses.ts",
+    "leads:backfill-preferred-language": "ts-node src/scripts/backfill-lead-preferred-language.ts",
     "messages:reprocess-unmatched-updates": "ts-node -r tsconfig-paths/register src/scripts/reprocess-unmatched-message-updates.ts"
   },
   "dependencies": {

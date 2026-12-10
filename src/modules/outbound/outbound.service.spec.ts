@@ -20,6 +20,7 @@ describe('OutboundService idempotency', () => {
   const conversations = { touchOutbound: jest.fn() };
   const policy = { assertCanSendText: jest.fn(), assertCanSendTemplate: jest.fn() };
   const events = { publish: jest.fn() };
+  const languageResolver = { resolveFromPhone: jest.fn() };
 
   const service = new OutboundService(
     prisma as never,
@@ -27,6 +28,7 @@ describe('OutboundService idempotency', () => {
     conversations as never,
     policy as never,
     events as never,
+    languageResolver as never,
   );
 
   beforeEach(() => jest.clearAllMocks());
@@ -115,6 +117,7 @@ describe('OutboundService.sendTemplateMessage con headerMediaOverride', () => {
   const conversations = { touchOutbound: jest.fn() };
   const policy = { assertCanSendTemplate: jest.fn() };
   const events = { publish: jest.fn() };
+  const languageResolver = { resolveFromPhone: jest.fn() };
 
   const service = new OutboundService(
     prisma as never,
@@ -122,6 +125,7 @@ describe('OutboundService.sendTemplateMessage con headerMediaOverride', () => {
     conversations as never,
     policy as never,
     events as never,
+    languageResolver as never,
   );
 
   const leadId = '11111111-1111-4111-8111-111111111111';
@@ -134,6 +138,7 @@ describe('OutboundService.sendTemplateMessage con headerMediaOverride', () => {
       phoneE164: '+5491100000000',
       preferredLanguage: 'es_ES',
     });
+    languageResolver.resolveFromPhone.mockReturnValue('en');
     prisma.account.findUnique.mockResolvedValue({
       id: accountId,
       phoneE164: '+5491199999999',
@@ -257,5 +262,157 @@ describe('OutboundService.sendTemplateMessage con headerMediaOverride', () => {
     ).rejects.toThrow();
 
     expect(ycloud.sendTemplateMessage).not.toHaveBeenCalled();
+  });
+});
+
+// Bug reportado por el usuario, 10/dic/2026: un lead entrado por la
+// campaña de Italia recibió, al reenviarle un boceto terminado con la
+// ventana de 24h cerrada (forwardAttachmentViaTemplate -> aca sin
+// languageCode), la plantilla en español. Causa: finalLanguage caia
+// directo a 'es_ES' si lead.preferredLanguage era null, sin intentar
+// resolver el idioma por el prefijo del telefono -- a diferencia de los
+// otros 3 puntos del sistema que si lo hacen (Reenganche, Repeticion,
+// LabelMessageRule). Mismo criterio aplicado aca.
+describe('OutboundService.sendTemplateMessage -- resolucion de idioma (fix 10/dic/2026)', () => {
+  const prisma = {
+    message: {
+      findUnique: jest.fn(),
+      create: jest.fn(),
+      update: jest.fn(),
+    },
+    lead: { findFirst: jest.fn() },
+    account: { findUnique: jest.fn() },
+  };
+  const ycloud = {
+    sendTemplateMessage: jest.fn(),
+    listWhatsappTemplates: jest.fn(),
+  };
+  const conversations = { touchOutbound: jest.fn() };
+  const policy = { assertCanSendTemplate: jest.fn() };
+  const events = { publish: jest.fn() };
+  const languageResolver = { resolveFromPhone: jest.fn() };
+
+  const service = new OutboundService(
+    prisma as never,
+    ycloud as never,
+    conversations as never,
+    policy as never,
+    events as never,
+    languageResolver as never,
+  );
+
+  const leadId = '11111111-1111-4111-8111-111111111111';
+  const accountId = '22222222-2222-4222-8222-222222222222';
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    prisma.account.findUnique.mockResolvedValue({
+      id: accountId,
+      phoneE164: '+5491199999999',
+    });
+    prisma.message.findUnique.mockResolvedValue(null);
+    prisma.message.create.mockImplementation(({ data }: { data: Record<string, unknown> }) =>
+      Promise.resolve({ id: 'message-id', createdAt: new Date(), ...data }),
+    );
+    prisma.message.update.mockResolvedValue({
+      id: 'message-id',
+      createdAt: new Date(),
+      providerCreateTime: new Date(),
+    });
+    conversations.touchOutbound.mockResolvedValue({ id: 'conversation-id' });
+    ycloud.listWhatsappTemplates.mockResolvedValue([
+      {
+        name: 'boceto_jpg2',
+        language: 'it',
+        components: [{ type: 'HEADER', format: 'IMAGE', example: { header_url: ['https://example.com/plantilla-ejemplo.jpg'] } }],
+      },
+    ]);
+    ycloud.sendTemplateMessage.mockResolvedValue({ id: 'wamid-1', createTime: new Date().toISOString() });
+  });
+
+  it('lead con preferredLanguage=null y telefono +39: resuelve "it" por telefono, no cae a es_ES', async () => {
+    prisma.lead.findFirst.mockResolvedValue({
+      id: leadId,
+      phoneE164: '+393388131723',
+      preferredLanguage: null,
+    });
+    languageResolver.resolveFromPhone.mockReturnValue('it');
+
+    await service.sendTemplateMessage({
+      accountId,
+      leadId,
+      clientRequestId: 'design_request_forward_template:attachment-it-1',
+      templateName: 'boceto_jpg2',
+      headerMediaOverride: { url: 'https://media.fenix/attachment-it-1.jpg', fileName: 'boceto.jpg' },
+    });
+
+    expect(languageResolver.resolveFromPhone).toHaveBeenCalledWith('+393388131723');
+    expect(ycloud.sendTemplateMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ languageCode: 'it' }),
+    );
+    expect(prisma.message.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ templateLang: 'it' }) }),
+    );
+  });
+
+  it('lead con preferredLanguage ya seteado: NO consulta el resolver por telefono (gana el campo del lead)', async () => {
+    prisma.lead.findFirst.mockResolvedValue({
+      id: leadId,
+      phoneE164: '+393388131723',
+      preferredLanguage: 'es_ES',
+    });
+
+    await service.sendTemplateMessage({
+      accountId,
+      leadId,
+      clientRequestId: 'design_request_forward_template:attachment-it-2',
+      templateName: 'boceto_jpg2',
+      headerMediaOverride: { url: 'https://media.fenix/attachment-it-2.jpg', fileName: 'boceto.jpg' },
+    });
+
+    expect(languageResolver.resolveFromPhone).not.toHaveBeenCalled();
+    expect(ycloud.sendTemplateMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ languageCode: 'es_ES' }),
+    );
+  });
+
+  it('se pasa languageCode explicito: gana sobre todo lo demas, ni siquiera mira el lead', async () => {
+    prisma.lead.findFirst.mockResolvedValue({
+      id: leadId,
+      phoneE164: '+393388131723',
+      preferredLanguage: null,
+    });
+
+    await service.sendTemplateMessage({
+      accountId,
+      leadId,
+      clientRequestId: 'design_request_forward_template:attachment-it-3',
+      templateName: 'boceto_jpg2',
+      languageCode: 'fr',
+      headerMediaOverride: { url: 'https://media.fenix/attachment-it-3.jpg', fileName: 'boceto.jpg' },
+    });
+
+    expect(languageResolver.resolveFromPhone).not.toHaveBeenCalled();
+  });
+
+  it('ni lead.preferredLanguage ni el resolver dan idioma (resolver devuelve null): cae a es_ES como ultimo recurso', async () => {
+    prisma.lead.findFirst.mockResolvedValue({
+      id: leadId,
+      phoneE164: '+10000000000',
+      preferredLanguage: null,
+    });
+    languageResolver.resolveFromPhone.mockReturnValue(null);
+
+    await service.sendTemplateMessage({
+      accountId,
+      leadId,
+      clientRequestId: 'design_request_forward_template:attachment-it-4',
+      templateName: 'boceto_jpg2',
+      headerMediaOverride: { url: 'https://media.fenix/attachment-it-4.jpg', fileName: 'boceto.jpg' },
+    });
+
+    expect(ycloud.sendTemplateMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ languageCode: 'es_ES' }),
+    );
   });
 });

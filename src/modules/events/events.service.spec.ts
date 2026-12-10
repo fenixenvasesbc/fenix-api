@@ -68,4 +68,88 @@ describe('EventsService', () => {
       expect(prisma.message.create).toHaveBeenCalled();
     });
   });
+
+  // Fix 10/dic/2026: Lead.preferredLanguage se completa con el idioma real
+  // de la primera plantilla automatica (template.language.code), en vez de
+  // quedar en null para siempre -- ver nota en registerOutboundAccepted().
+  describe('registerOutboundAccepted -> preferredLanguage (fix 10/dic/2026)', () => {
+    const baseBody = {
+      id: 'ycloud-msg-it-1',
+      status: 'accepted',
+      from: '+34600000000',
+      to: '+393388131723',
+      wabaId: 'waba-1',
+      createTime: '2026-12-10T09:00:00.000Z',
+      template: { name: 'cajas_pizza_it', language: { code: 'it' } },
+    };
+
+    beforeEach(() => {
+      prisma.account.findUnique.mockResolvedValue({ id: 'acc-1' });
+      prisma.message.create.mockResolvedValue({ id: 'msg-1' });
+    });
+
+    it('lead nuevo: guarda preferredLanguage con el idioma real de la plantilla (it, no español)', async () => {
+      prisma.lead.findUnique.mockResolvedValue(null);
+      prisma.lead.create.mockResolvedValue({ id: 'lead-it-1' });
+
+      await service.registerOutboundAccepted(baseBody as any);
+
+      expect(prisma.lead.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ preferredLanguage: 'it' }),
+        }),
+      );
+    });
+
+    it('lead nuevo sin plantilla: preferredLanguage queda null (no hay dato que inventar)', async () => {
+      prisma.lead.findUnique.mockResolvedValue(null);
+      prisma.lead.create.mockResolvedValue({ id: 'lead-it-2' });
+
+      await service.registerOutboundAccepted({ ...baseBody, template: undefined } as any);
+
+      expect(prisma.lead.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ preferredLanguage: null }),
+        }),
+      );
+    });
+
+    it('lead existente sin preferredLanguage: lo completa con el idioma de este envío (backfill en caliente)', async () => {
+      prisma.lead.findUnique.mockResolvedValue({
+        id: 'lead-it-3',
+        name: 'Mario',
+        email: 'mario@example.com',
+        firstOutboundAt: new Date('2026-12-01T00:00:00.000Z'),
+        preferredLanguage: null,
+      });
+
+      await service.registerOutboundAccepted(baseBody as any);
+
+      expect(prisma.lead.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'lead-it-3' },
+          data: expect.objectContaining({ preferredLanguage: 'it' }),
+        }),
+      );
+    });
+
+    it('lead existente CON preferredLanguage ya seteado: nunca lo pisa', async () => {
+      prisma.lead.findUnique.mockResolvedValue({
+        id: 'lead-it-4',
+        name: 'Mario',
+        email: 'mario@example.com',
+        firstOutboundAt: new Date('2026-12-01T00:00:00.000Z'),
+        preferredLanguage: 'es_ES',
+      });
+
+      await service.registerOutboundAccepted(baseBody as any);
+
+      // Este envio SI actualiza otros campos (firstOutboundTemplateName),
+      // asi que lead.update igual se llama -- lo que importa es que su
+      // `data` no incluya preferredLanguage en absoluto.
+      expect(prisma.lead.update).toHaveBeenCalled();
+      const updateCall = prisma.lead.update.mock.calls[0][0];
+      expect(updateCall.data).not.toHaveProperty('preferredLanguage');
+    });
+  });
 });

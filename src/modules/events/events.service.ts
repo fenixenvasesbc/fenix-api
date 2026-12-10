@@ -147,12 +147,32 @@ export class EventsService {
     const emailFromInput = (body.leadEmail ?? '').trim();
     const leadNameFinal = nameFromInput.length > 0 ? nameFromInput : body.to;
     const leadEmailFinal = emailFromInput.length > 0 ? emailFromInput : null;
+    // Bug encontrado el 10/dic/2026 (reporte del usuario: un lead entrado
+    // por la campaña de Italia recibió, al reenviarle un boceto, la
+    // plantilla en español): el payload de YCloud para este envío trae el
+    // idioma REAL con el que n8n mandó la primera plantilla automática
+    // (`template.language.code`, ej. "it"/"fr"/"es_ES") -- el propio
+    // comentario de `Lead.preferredLanguage` en el schema ya documentaba
+    // esta intención ("si viene en el payload de YCloud: ejemplo
+    // outbound.template.language.code"), pero nunca se había implementado.
+    // Sin esto, el campo quedaba en null para todo lead creado por este
+    // camino (el único camino de creación que SI conoce el idioma de
+    // origen en el momento), y todo envío posterior que dependiera de
+    // `lead.preferredLanguage` (como "Reenviar al lead" con la ventana de
+    // 24h cerrada) caía al español por defecto sin importar la campaña real.
+    const templateLanguageFromPayload = body.template?.language?.code ?? null;
 
     const existingLead = await this.prisma.lead.findUnique({
       where: {
         accountId_phoneE164: { accountId: account.id, phoneE164: body.to },
       },
-      select: { id: true, name: true, email: true, firstOutboundAt: true },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        firstOutboundAt: true,
+        preferredLanguage: true,
+      },
     });
 
     let leadId: string;
@@ -167,6 +187,7 @@ export class EventsService {
           status: 'NEW',
           firstOutboundAt: providerCreateTime ?? new Date(),
           firstOutboundTemplateName: firstOutboundTemplateName,
+          preferredLanguage: templateLanguageFromPayload,
         },
         select: { id: true },
       });
@@ -194,6 +215,16 @@ export class EventsService {
       const existingEmail = (existingLead.email ?? '').trim();
       if (existingEmail.length === 0 && leadEmailFinal) {
         data.email = leadEmailFinal;
+      }
+
+      // Red de seguridad para leads que ya existian con preferredLanguage
+      // sin setear (creados antes de este fix, o por otro camino que no lo
+      // haya rellenado todavia): si este envio SI trae el idioma y el lead
+      // todavia no tiene ninguno guardado, se completa aca -- nunca pisa un
+      // valor ya existente (podria ser una correccion manual, o el idioma
+      // de una campaña distinta a la de origen).
+      if (!existingLead.preferredLanguage && templateLanguageFromPayload) {
+        data.preferredLanguage = templateLanguageFromPayload;
       }
 
       if (Object.keys(data).length > 0) {

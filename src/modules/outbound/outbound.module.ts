@@ -4,6 +4,7 @@ import { OutboundController } from './outbound.controller';
 import { ChatPolicyService } from './chat-policy.service';
 import { ConversationModule } from '../conversation/conversation.module';
 import { YcloudModule } from '../ycloud/ycloud.module';
+import { LeadLanguageResolverService } from 'src/common/utils/lead-language-resolver.service';
 
 // ADR-004: convertido de módulo vacío (`@Module({})`, con OutboundService/
 // OutboundController/ChatPolicyService declarados a mano en AppModule) a un
@@ -17,7 +18,7 @@ import { YcloudModule } from '../ycloud/ycloud.module';
 @Module({
   imports: [ConversationModule, YcloudModule],
   controllers: [OutboundController],
-  providers: [OutboundService, ChatPolicyService],
+  providers: [OutboundService, ChatPolicyService, LeadLanguageResolverService],
   exports: [OutboundService, ChatPolicyService],
 })
 export class OutboundModule {}

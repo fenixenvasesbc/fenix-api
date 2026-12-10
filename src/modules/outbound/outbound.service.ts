@@ -18,6 +18,7 @@ import { ConversationService } from '../conversation/conversation.service';
 import { YcloudService } from '../ycloud/ycloud.service';
 import { ChatPolicyService } from './chat-policy.service';
 import { ChatEventsService } from '../chat-events/chat-events.service';
+import { LeadLanguageResolverService } from 'src/common/utils/lead-language-resolver.service';
 
 type IdempotencyExpectation = {
   leadId: string;
@@ -54,6 +55,7 @@ export class OutboundService {
     private readonly conversationService: ConversationService,
     private readonly chatPolicyService: ChatPolicyService,
     private readonly chatEvents: ChatEventsService,
+    private readonly leadLanguageResolverService: LeadLanguageResolverService,
   ) {}
 
   async listTemplates(input: ListTemplatesInput) {
@@ -147,7 +149,20 @@ export class OutboundService {
     } = input;
 
     const lead = await this.getLead(accountId, leadId);
-    const finalLanguage = languageCode ?? lead.preferredLanguage ?? 'es_ES';
+    // Bug encontrado el 10/dic/2026: a diferencia de los otros 3 puntos del
+    // sistema que resuelven idioma (ReengagementDispatchService,
+    // RepetitionReminderDispatchService, LabelMessageRuleDispatchService --
+    // los tres hacen `lead.preferredLanguage ?? resolveFromPhone(...)`),
+    // este metodo caia directo a 'es_ES' si preferredLanguage era null, sin
+    // intentar resolver por el prefijo del telefono. Un lead con
+    // preferredLanguage sin setear (ver fix en EventsService del mismo
+    // dia) recibia asi la plantilla en español aunque su numero fuera, por
+    // ejemplo, +39 (Italia). Mismo criterio que los otros 3 dispatchers.
+    const finalLanguage =
+      languageCode ??
+      lead.preferredLanguage ??
+      this.leadLanguageResolverService.resolveFromPhone(lead.phoneE164) ??
+      'es_ES';
     // Pedido explicito del usuario, 23/nov/2026: "Reenviar al lead" de un
     // boceto terminado, cuando la ventana de 24h de WhatsApp ya esta
     // cerrada, pasa por aca con headerMediaOverride (el jpg/pdf REAL de la
