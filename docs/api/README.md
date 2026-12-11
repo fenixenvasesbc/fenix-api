@@ -15,11 +15,20 @@ Esta carpeta documenta la API backend de Fenix CRM desde el punto de vista funci
 9. [Operación, jobs, colas y variables de entorno](./08-operacion-jobs-colas-env.md)
 10. [Resumen de endpoints](./09-resumen-endpoints.md)
 11. [Contratos SPA relevantes](./10-contratos-spa.md)
-12. [Asistente interno con Dify](./16-asistente-interno-dify.md)
-13. [Bocetos: tablero de solicitudes de diseño](./17-bocetos-design-board.md)
-14. [Fichaje y horas extra](./18-fichaje-horas-extra.md)
-15. [Atribución de captación y ROI de campañas](./19-atribucion-campanas-roi.md)
-16. [Flujos de n8n de captación: reparto de leads y envío de plantillas](./20-flujos-n8n-captacion.md)
+12. [Almacenamiento local de media](./15-media-storage.md)
+13. [Asistente interno con Dify](./16-asistente-interno-dify.md)
+14. [Importación de conocimiento al asistente](./16b-assistant-knowledge-import.md)
+15. [Bocetos: tablero de solicitudes de diseño](./17-bocetos-design-board.md)
+16. [Fichaje y horas extra](./18-fichaje-horas-extra.md)
+17. [Atribución de captación y ROI de campañas (incluye Meta Ads)](./19-atribucion-campanas-roi.md)
+18. [Flujos de n8n de captación: reparto de leads y envío de plantillas](./20-flujos-n8n-captacion.md)
+
+### Contratos técnicos para la SPA
+
+- [Contrato de la API de chat (bandeja, SSE `/chat/events`)](../chat-api-contract.md)
+- [Contrato de la API de clichés](../cliches-api-contract.md)
+
+Los prefijos numéricos de los archivos no son correlativos (no existen 11–14); el orden de lectura es el de este índice. No se renumeran para no romper enlaces existentes.
 
 ## Alcance
 

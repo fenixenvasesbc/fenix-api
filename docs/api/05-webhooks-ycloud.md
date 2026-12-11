@@ -49,6 +49,9 @@ Si el evento ya existe:
 | `whatsapp.message.updated` | Message status worker |
 | `contact.attributes_changed` | Contact attributes worker |
 | `whatsapp.smb.app.state.sync` | SMB state sync worker |
+| `whatsapp.smb.history` | SMB history worker (historial importado de la app WhatsApp Business) |
+| `whatsapp.smb.message.echoes` | SMB message echoes worker (mensajes enviados/editados desde la app del móvil) |
+| `whatsapp.template.reviewed` | Template status worker (actualiza `AccountGlobalTemplateStatus` cuando Meta aprueba/rechaza/pausa) |
 | Otros | Se guardan, pero no tienen ruta downstream |
 
 ## Retries del inbox

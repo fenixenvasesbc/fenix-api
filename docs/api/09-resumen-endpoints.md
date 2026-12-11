@@ -7,9 +7,16 @@
 | `POST` | `/auth/login` | Público | Login. |
 | `POST` | `/auth/logout` | Público | Logout por refresh token. |
 | `POST` | `/auth/refresh` | Público | Renovar access token. |
+| `POST` | `/auth/forgot-password` | Público | Solicitar email de recuperación de contraseña. |
+| `POST` | `/auth/reset-password` | Público | Fijar nueva contraseña con el token de recuperación. |
 | `POST` | `/auth/admins` | `ADMIN` | Crear admin. |
 | `POST` | `/auth/sales` | `ADMIN` | Crear comercial. |
 | `POST` | `/auth/factory` | `ADMIN` | Crear usuario fábrica. |
+| `POST` | `/auth/sales-managers` | `ADMIN` | Crear jefe de ventas (`SALES_MANAGER`). |
+| `POST` | `/auth/factory-managers` | `ADMIN` | Crear jefe de fábrica (`FACTORY_MANAGER`). |
+| `POST` | `/auth/cliche-operators` | `ADMIN` | Crear operario de clichés. |
+| `POST` | `/auth/administration` | `ADMIN` | Crear usuario de administración. |
+| `POST` | `/auth/sessions/revoke-all` | `ADMIN` | Revocar todas las sesiones activas (también corre cada mañana, ver doc 02). |
 | `GET` | `/auth/me` | Autenticado | Validar token. |
 
 ## Accounts
@@ -25,21 +32,52 @@
 | `PATCH` | `/accounts/:id` | `ADMIN` | Actualizar cuenta/usuario. |
 | `PATCH` | `/accounts/:id/deactivate` | `ADMIN` | Desactivar usuario asociado. |
 
+## Usuarios
+
+| Método | Endpoint | Roles | Uso |
+|---|---|---|---|
+| `GET` | `/users` | `ADMIN`, `SALES_MANAGER`, `DESIGNER_MANAGER` | Listar usuarios. |
+| `GET` | `/users/sales` | `ADMIN`, `SALES_MANAGER`, `DESIGNER_MANAGER` | Listar comerciales (selectores de filtros). |
+| `GET` | `/users/:id` | `ADMIN`, `SALES_MANAGER`, `DESIGNER_MANAGER` | Detalle de usuario. |
+| `POST` | `/users` | `ADMIN`, `SALES_MANAGER`, `DESIGNER_MANAGER` | Crear usuario. |
+| `PATCH` | `/users/:id` | `ADMIN`, `SALES_MANAGER`, `DESIGNER_MANAGER` | Editar usuario. |
+| `PATCH` | `/users/:id/activate` | `ADMIN`, `SALES_MANAGER`, `DESIGNER_MANAGER` | Activar usuario. |
+| `PATCH` | `/users/:id/deactivate` | `ADMIN`, `SALES_MANAGER`, `DESIGNER_MANAGER` | Desactivar usuario. |
+
 ## Leads
 
 | Método | Endpoint | Roles | Uso |
 |---|---|---|---|
 | `GET` | `/leads` | `ADMIN`, `SALES` | Listar leads por cuenta/filtros. |
+| `PATCH` | `/leads/:leadId/name` | `ADMIN`, `SALES` | Renombrar lead (ver doc 03). |
 | `PATCH` | `/leads/:leadId/label` | `ADMIN`, `SALES` | Cambiar label. |
 | `DELETE` | `/leads/:leadId/labels/:label` | `ADMIN`, `SALES` | Quitar label activa. |
 | `GET` | `/leads/:leadId/labels` | `ADMIN`, `SALES` | Listar labels activas/historicas. |
 | `GET` | `/leads/:leadId/label-history` | `ADMIN`, `SALES` | Historial de labels. |
 | `GET` | `/leads/repetition-reminders/due` | `ADMIN`, `SALES` | Recordatorios vencidos manuales. |
 | `POST` | `/leads/repetition-reminders/:reminderId/sent` | `ADMIN`, `SALES` | Marcar reminder como enviado. |
+| `GET` | `/leads/export` | API key (`ApiKeyGuard`) | Exportación de leads para integraciones externas (n8n). |
+| `POST` | `/leads/lookup-by-phone` | API key (`ApiKeyGuard`) | Búsqueda puntual de leads por teléfono, para integraciones. |
+| `POST` | `/lead-name-sync/ycloud-backfill` | `SUPPORT` | Rellenar nombres de lead desde la agenda de WhatsApp/YCloud (ADR-008). |
+
+## Etiquetas y reglas de mensajes por etiqueta
+
+| Método | Endpoint | Roles | Uso |
+|---|---|---|---|
+| `GET` | `/lead-label-definitions` | `ADMIN`, `SALES`, `SALES_MANAGER` | Catálogo de etiquetas (sistema + personalizadas). |
+| `POST` | `/lead-label-definitions` | `ADMIN`, `SALES_MANAGER` | Crear etiqueta personalizada. |
+| `PATCH` | `/lead-label-definitions/:id` | `ADMIN`, `SALES_MANAGER` | Editar etiqueta. |
+| `DELETE` | `/lead-label-definitions/:id` | `ADMIN`, `SALES_MANAGER` | Eliminar etiqueta personalizada. |
+| `GET` | `/label-message-rules` | `SUPPORT` | Listar reglas de mensaje automático por etiqueta. |
+| `POST` | `/label-message-rules` | `SUPPORT` | Crear regla. |
+| `PATCH` | `/label-message-rules/:id` | `SUPPORT` | Editar regla. |
+| `DELETE` | `/label-message-rules/:id` | `SUPPORT` | Eliminar regla. |
+
+Detalle en [03](./03-leads-nombres-labels-recordatorios.md) y [06](./06-campanas-automaticas.md).
 
 ## Notificaciones
 
-| MÃ©todo | Endpoint | Roles | Uso |
+| Método | Endpoint | Roles | Uso |
 |---|---|---|---|
 | `GET` | `/notifications` | `ADMIN`, `SALES` | Listar alertas por cuenta. |
 | `POST` | `/notifications/:notificationId/read` | `ADMIN`, `SALES` | Marcar una alerta como leida. |
@@ -56,6 +94,7 @@
 | `POST` | `/conversations/:leadId/read` | `ADMIN`, `SALES` | Marcar como leída. |
 | `POST` | `/conversations/:leadId/close` | `ADMIN`, `SALES` | Cerrar conversación. |
 | `POST` | `/conversations/:leadId/reopen` | `ADMIN`, `SALES` | Reabrir conversación. |
+| `GET` (SSE) | `/chat/events` | `ADMIN`, `SALES` | Canal de tiempo real de la bandeja (ver `docs/chat-api-contract.md`). |
 
 ## Mensajes
 
@@ -73,6 +112,20 @@
 | `POST` | `/outbound/text` | `ADMIN`, `SALES` | Enviar texto libre. |
 | `POST` | `/outbound/media` | `ADMIN`, `SALES` | Enviar media. |
 
+## Plantillas globales y de campaña
+
+| Método | Endpoint | Roles | Uso |
+|---|---|---|---|
+| `GET`/`POST` | `/templates` | `ADMIN`, `SALES_MANAGER` | Listar/crear plantillas globales. |
+| `GET`/`PATCH`/`DELETE` | `/templates/:id` | `ADMIN`, `SALES_MANAGER` | Detalle/editar/eliminar plantilla global. |
+| `POST` | `/templates/upload-image` | `ADMIN`, `SALES_MANAGER` | Subir imagen de cabecera. |
+| `POST` | `/templates/:id/accounts` | `ADMIN`, `SALES_MANAGER` | Asociar la plantilla a una cuenta. |
+| `DELETE` | `/templates/:id/accounts/:accountTemplateId` | `ADMIN`, `SALES_MANAGER` | Quitar la plantilla de una cuenta. |
+| `POST` | `/templates/:id/sync` | `ADMIN`, `SALES_MANAGER` | Sincronizar con YCloud en sus cuentas. |
+| `POST` | `/templates/sync-all` | `ADMIN`, `SALES_MANAGER` | Sincronizar todas las plantillas. |
+| `POST` | `/templates/accounts/:accountId/bootstrap` | `ADMIN`, `SALES_MANAGER` | Dar de alta las plantillas base en una cuenta nueva. |
+| `POST` | `/campaign-templates/accounts/:accountId/sync` | `ADMIN`, `SALES_MANAGER` | Sincronizar plantillas de Repetición/Reenganche de una cuenta con YCloud (ADR-003). |
+
 ## Webhooks
 
 | Método | Endpoint | Roles | Uso |
@@ -85,12 +138,16 @@
 |---|---|---|---|
 | `GET` | `/dashboard/metrics/first-message-responses` | Autenticado | Métricas generales. |
 | `POST` | `/dashboard/metrics/account/first-message-responses` | `ADMIN` | Métricas por cuenta. |
+| `GET` | `/dashboard/metrics/spend` | Autenticado | Consumo/gasto: `ADMIN` agrupado por cuenta; `SALES`/`SALES_MANAGER` su cuenta. |
+| `GET` | `/dashboard/metrics/campaign-responses` | Autenticado | Respuestas a campañas automáticas por rango de fechas. |
 
 ## Media
 
 | Método | Endpoint | Roles | Uso |
 |---|---|---|---|
 | `POST` | `/media/upload` | `ADMIN`, `SALES` | Subir media a YCloud. |
+| `POST` | `/media/upload-internal` | `ADMIN`, `SALES`, `DESIGNER`, `DESIGNER_MANAGER` | Subir adjuntos internos (bocetos) a storage propio. |
+| `GET` | `/media-files/*key` | Público (clave no adivinable) | Servir archivos; `?filename=` y `?download=1` controlan nombre y descarga (ver doc 15). |
 
 ## Clichés
 
@@ -124,6 +181,9 @@ Ver doc 17 para el detalle funcional completo (columnas, SLA, roles, reportes).
 | `POST` | `/design-board/requests` | `ADMIN`, `SALES` | Crear solicitud de boceto desde el chat de un lead. Acepta `categoryIds?: string[]` (una o varias categorías, ver doc 17). |
 | `GET` | `/design-board/requests` | Todos los roles del módulo | Listar solicitudes (visibilidad por rol). Filtros opcionales para `DESIGNER_MANAGER`/`ADMIN`: `assignedUserId`, `createdByUserId`, `unassignedOnly=true` (solo sin diseñador asignado, pedido explicito del usuario 27/oct/2026 — prioriza sobre `assignedUserId` si llegan los dos). |
 | `GET` | `/design-board/requests/:id` | Todos los roles del módulo | Detalle de una solicitud. |
+| `GET` | `/design-board/requests/search/quick` | Todos los roles del módulo | Buscador global de bocetos. |
+| `GET` | `/design-board/requests/archive/search` | `ADMIN`, `DESIGNER_MANAGER` | Buscar en archivados. |
+| `GET` | `/design-board/requests/by-lead/:leadId/latest` | Todos los roles del módulo | Última solicitud de un lead (enlace desde el chat). |
 | `PATCH` | `/design-board/requests/:id` | `ADMIN`, `SALES`/`SALES_MANAGER` (dueña) | Editar título/instrucciones/país/tipo/`categoryIds` (reemplaza el set completo de categorías). |
 | `PATCH` | `/design-board/requests/:id/assign` | `ADMIN`, `DESIGNER_MANAGER` | Asignar/desasignar diseñador. |
 | `PATCH` | `/design-board/requests/:id/move` | `ADMIN`, `DESIGNER`, `DESIGNER_MANAGER` | Mover tarjeta ±1 columna. |
@@ -133,9 +193,13 @@ Ver doc 17 para el detalle funcional completo (columnas, SLA, roles, reportes).
 | `POST` | `/design-board/requests/:id/resume` | `ADMIN`, `DESIGNER_MANAGER` | Reanudar el plazo. |
 | `POST` | `/design-board/requests/:id/archive` | `ADMIN`, `DESIGNER_MANAGER` | Archivar desde "Aprobados" ("Marcar como hecho"). |
 | `POST` | `/design-board/requests/:id/comments` | Todos los roles del módulo | Comentar (con adjuntos opcionales). |
+| `PATCH`/`DELETE` | `/design-board/requests/:id/comments/:commentId` | Todos los roles del módulo | Editar/borrar comentario propio. |
+| `DELETE` | `/design-board/requests/:id/attachments/:attachmentId` | Todos los roles del módulo | Borrar adjunto. |
+| `PATCH` | `/design-board/requests/:id/attachments/:attachmentId/approved-version` | `ADMIN`, `SALES` | Marcar el adjunto como versión aprobada (requisito para aprobar). |
 | `POST` | `/design-board/requests/:id/attachments/:attachmentId/forward` | `ADMIN`, `SALES` (dueña) | Reenviar el adjunto al lead por WhatsApp; si la tarjeta sigue en "Terminado", aplica la label personalizada `BOCETO_ENVIADO`. |
 | `GET` | `/design-board/reports/summary` | `ADMIN`, `DESIGNER_MANAGER`, `SALES_MANAGER` | Reportes mensuales (terminados/aprobados/tasa/por país/por comercial); `byDesigner` se omite para `SALES_MANAGER`. |
 | `GET` | `/design-board/reports/my-approval-rate` | `SALES` | Tasa de aprobación personal del comercial. |
+| `GET` | `/design-board/reports/weekly` | `ADMIN`, `DESIGNER_MANAGER`, `SALES_MANAGER` | Informe semanal de aprobaciones por categoría. |
 | `GET` | `/design-board/events` | Todos los roles del módulo | Canal SSE de tiempo real. |
 
 ## Eventos legacy/manuales
@@ -159,3 +223,55 @@ Detalle en [Atribución de captación y ROI semanal de campañas](./19-atribucio
 | `GET`/`PATCH` | `/acquisition/settings` | `ADMIN`, `SUPPORT` / `SUPPORT` | Etiqueta de presupuesto enviado. |
 | `GET` | `/acquisition/report` | `ADMIN`, `SUPPORT` | Embudo por semana (martes–lunes) o día, por familia o país. |
 | `GET` | `/acquisition/report/conversion-lag` | `ADMIN`, `SUPPORT` | Tiempos de conversión y madurez. |
+| `GET`/`PATCH` | `/acquisition/meta/settings` | `ADMIN`, `SUPPORT` / `SUPPORT` | Configuración de Meta Ads (cuenta publicitaria; el token no se expone). |
+| `GET` | `/acquisition/meta/campaigns` | `ADMIN`, `SUPPORT` | Campañas de Meta con estado efectivo y vínculo a familia. |
+| `POST`/`PATCH`/`DELETE` | `/acquisition/meta/campaigns[/:id]` | `SUPPORT` | Vincular campañas de Meta a familias. |
+| `POST` | `/acquisition/meta/sync` | `SUPPORT` | "Sincronizar ahora": trae el gasto real de Meta Ads (ADR-009). |
+
+## Asistente interno
+
+Detalle en [16](./16-asistente-interno-dify.md) y [16b](./16b-assistant-knowledge-import.md).
+
+| Método | Endpoint | Roles | Uso |
+|---|---|---|---|
+| `POST` | `/assistant/query` | `ADMIN`, `SALES` | Preguntar al asistente. |
+| `GET` | `/assistant/sessions[/:sessionId]` | `ADMIN`, `SALES` | Historial de sesiones. |
+| `POST` | `/assistant/messages/:messageId/feedback` | `ADMIN`, `SALES` | Valorar una respuesta. |
+| `GET` | `/assistant/feedback/review` | `ADMIN`, `SALES_MANAGER` | Cola de feedback a revisar. |
+| `POST` | `/assistant/feedback/:feedbackId/annotate` | `ADMIN`, `SALES_MANAGER` | Anotar respuesta correcta. |
+| `POST` | `/assistant/feedback/:feedbackId/dismiss` | `ADMIN`, `SALES_MANAGER` | Descartar feedback. |
+| `GET` | `/assistant/usage-by-account` | `ADMIN` | Consumo por cuenta. |
+| `GET` | `/assistant/knowledge/datasets` | `ADMIN`, `SALES_MANAGER` | Datasets de conocimiento disponibles. |
+| `GET`/`POST` | `/assistant/knowledge/imports` | `ADMIN`, `SALES_MANAGER` | Listar/subir importaciones de documentos. |
+| `GET` | `/assistant/knowledge/imports/:importId` | `ADMIN`, `SALES_MANAGER` | Detalle de una importación. |
+| `POST` | `/assistant/knowledge/imports/:importId/approve` | `ADMIN`, `SALES_MANAGER` | Aprobar y publicar en Dify. |
+| `POST` | `/assistant/knowledge/imports/:importId/discard` | `ADMIN`, `SALES_MANAGER` | Descartar importación. |
+| `GET` | `/assistant/knowledge/documents` | `ADMIN`, `SALES_MANAGER` | Documentos publicados. |
+| `POST` | `/assistant/knowledge/documents/:documentId/status` | `ADMIN`, `SALES_MANAGER` | Activar/desactivar documento. |
+
+## Fichaje y horas extra
+
+Detalle en [18](./18-fichaje-horas-extra.md). Módulo: `ADMIN`, `FACTORY`, `FACTORY_MANAGER`; gestión: `ADMIN`, `FACTORY_MANAGER`.
+
+| Método | Endpoint | Roles | Uso |
+|---|---|---|---|
+| `POST` | `/time-tracking/clock` | Módulo | Fichar entrada/salida. |
+| `GET` | `/time-tracking/employees` | Módulo | Listar empleados. |
+| `POST` | `/time-tracking/employees` | Gestión | Crear empleado. |
+| `PATCH`/`DELETE` | `/time-tracking/employees/:id` | Gestión | Editar/eliminar empleado. |
+| `GET` | `/time-tracking/employees/:id/entries` | Módulo | Fichajes de un empleado. |
+| `PATCH`/`DELETE` | `/time-tracking/entries/:id` | Gestión | Corregir/eliminar fichaje (recalcula importes). |
+| `GET` | `/time-tracking/entries/:id/audit` | Gestión | Historial de cambios del fichaje. |
+| `GET`/`PATCH` | `/time-tracking/rates` | Gestión | Tarifas de horas extra y tope de jornada. |
+| `GET` | `/time-tracking/summary` | Gestión | Resumen agregado por periodo. |
+| `GET`/`POST` | `/time-tracking/holidays` | Gestión | Listar/crear festivos. |
+| `POST` | `/time-tracking/holidays/bulk` | Gestión | Carga masiva de festivos (CSV/calendario). |
+| `DELETE` | `/time-tracking/holidays/:id` | Gestión | Eliminar festivo. |
+| `GET` | `/time-tracking/purge/preview` | `ADMIN` | Previsualizar el borrado total del módulo (lo usa el script de escritorio). |
+| `DELETE` | `/time-tracking/purge` | `ADMIN` | Borrado total del módulo; exige frase de confirmación. |
+
+## Operación
+
+| Método | Endpoint | Roles | Uso |
+|---|---|---|---|
+| `GET` | `/health` | Público | Estado de API, base de datos y RabbitMQ (ver doc 08). |
