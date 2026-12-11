@@ -50,7 +50,15 @@ type Args = {
 
 type CandidateLead = {
   id: string;
-  accountId: string;
+  // Lead.accountId es nullable en el schema (String?, SetNull si se borra
+  // la Account) -- bug de build encontrado el 11/dic/2026 (CI de
+  // fenix-api, pnpm build con tsc real): este campo no se usa en ningun
+  // lado del script (no se filtra ni se imprime por accountId de lead,
+  // solo por --account de la cuenta en el WHERE), pero el tipo declarado
+  // aca como `string` no coincidia con lo que Prisma realmente devuelve
+  // (`string | null`) -- en este sandbox no hay tsc real para detectarlo
+  // antes de pushear (limitacion conocida, ver otros ADRs de esta sesion).
+  accountId: string | null;
   phoneE164: string;
 };
 
