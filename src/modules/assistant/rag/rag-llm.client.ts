@@ -141,6 +141,54 @@ export class RagLlmClient {
     }
   }
 
+  /**
+   * Embeddings de OpenAI (POST /embeddings) para comparar preguntas con las
+   * correcciones del equipo (ver AssistantCorrectionsService). Devuelve un
+   * vector por texto, en el mismo orden.
+   */
+  async embed(texts: string[]): Promise<{
+    embeddings: number[][];
+    usage: Record<string, any> | null;
+    model: string;
+  }> {
+    const model = this.getEmbeddingModel();
+    if (!texts.length) return { embeddings: [], usage: null, model };
+
+    const apiKey = this.getApiKey();
+    try {
+      const response = await firstValueFrom(
+        this.httpService.post(
+          `${this.baseUrl}/embeddings`,
+          { model, input: texts },
+          {
+            headers: {
+              Authorization: `Bearer ${apiKey}`,
+              'Content-Type': 'application/json',
+            },
+            timeout: this.timeoutMs,
+          },
+        ),
+      );
+
+      const data: Array<{ index: number; embedding: number[] }> = response.data?.data ?? [];
+      if (data.length !== texts.length) {
+        throw new Error('El modelo de embeddings devolvió un número de vectores distinto al pedido');
+      }
+
+      const embeddings = [...data]
+        .sort((a, b) => a.index - b.index)
+        .map((item) => item.embedding);
+
+      return { embeddings, usage: response.data?.usage ?? null, model };
+    } catch (error: any) {
+      throw this.toError('EMBEDDINGS', error);
+    }
+  }
+
+  getEmbeddingModel() {
+    return process.env.RAG_EMBEDDING_MODEL ?? 'text-embedding-3-small';
+  }
+
   private getApiKey() {
     const apiKey = process.env.OPENAI_API_KEY;
     if (!apiKey) throw new BadRequestException('OPENAI_API_KEY is missing');

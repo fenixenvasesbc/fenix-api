@@ -2,6 +2,12 @@ import { Injectable, Logger, BadRequestException } from '@nestjs/common';
 import { DifyClient } from '../dify.client';
 import { RagLlmClient } from './rag-llm.client';
 import { getConfiguredDatasets } from './dataset-registry';
+import { AssistantCorrectionsService } from '../assistant-corrections.service';
+import {
+  MatchedCorrection,
+  buildCorrectionsEvidence,
+  mergeEvidence,
+} from './correction-matching';
 
 /**
  * Orquestador RAG nativo de Fenix: reimplementa en código propio (fenix-api)
@@ -44,6 +50,12 @@ import { getConfiguredDatasets } from './dataset-registry';
  *     ANSWER SIN VALIDACION en Dify) cuando la pregunta es de una sola
  *     fuente y no exhaustiva; en cualquier otro caso valida con un LLM
  *     adicional antes de responder.
+ *
+ * Correcciones del equipo (AssistantAnswerCorrection): tras el paso 1 se
+ * buscan correcciones cuya pregunta se parezca a la pregunta resuelta
+ * (embeddings). Si las hay, se anteponen a la evidencia documental como
+ * evidencia prioritaria en los pasos 3, 5 y 6, y se devuelven como citas.
+ * Es best-effort: si falla la búsqueda, se sigue sin correcciones.
  */
 
 type ConversationTurn = { role: 'user' | 'assistant'; content: string };
@@ -115,6 +127,7 @@ export type RagAnswerResult = {
   model: string;
   singleSourceQuery: boolean;
   validationSkipped: boolean;
+  correctionsUsed: Array<{ id: string; similarity: number }>;
 };
 
 const SOURCES: Array<{ key: SourceKey; label: string }> = [
@@ -173,6 +186,7 @@ export class RagOrchestratorService {
   constructor(
     private readonly difyClient: DifyClient,
     private readonly llm: RagLlmClient,
+    private readonly corrections: AssistantCorrectionsService,
   ) {}
 
   async answer(input: {
@@ -191,10 +205,21 @@ export class RagOrchestratorService {
     const requiredSources = SOURCES.filter((source) => this.isRequired(plan, source.key));
     const singleSourceQuery = requiredSources.length === 1;
 
-    // 2. Recuperación por fuente (paralelo)
-    const initialRecords = await this.retrieveSources(requiredSources, plan);
+    // 2. Recuperación por fuente (paralelo) + correcciones del equipo
+    const [initialRecords, correctionMatches] = await Promise.all([
+      this.retrieveSources(requiredSources, plan),
+      this.findCorrections(plan.resolved_question),
+    ]);
+    const correctionsEvidence = buildCorrectionsEvidence(correctionMatches);
+    const correctionsUsed = correctionMatches.map((match) => ({
+      id: match.id,
+      similarity: Number(match.similarity.toFixed(4)),
+    }));
     let evidenceRecords = initialRecords;
-    let evidenceContext = this.buildEvidenceContext(evidenceRecords);
+    let evidenceContext = mergeEvidence(
+      correctionsEvidence,
+      this.buildEvidenceContext(evidenceRecords),
+    );
 
     // 3. EVALUAR SUFICIENCIA (regla)
     const nextAction = this.evaluateSufficiency(
@@ -217,7 +242,10 @@ export class RagOrchestratorService {
           : await this.retrieveFullDoc(plan);
 
       evidenceRecords = this.dedupeRecords([...evidenceRecords, ...extraRecords]);
-      evidenceContext = this.buildEvidenceContext(evidenceRecords);
+      evidenceContext = mergeEvidence(
+        correctionsEvidence,
+        this.buildEvidenceContext(evidenceRecords),
+      );
 
       const evalFinal = await this.evaluateFinal(plan.resolved_question, evidenceContext);
       finalSufficient = evalFinal.data.final_sufficient;
@@ -231,7 +259,7 @@ export class RagOrchestratorService {
         clarificationRequested: false,
         nextAction,
         sourcesUsed: requiredSources.map((s) => s.key),
-        citations: this.toCitations(evidenceRecords),
+        citations: this.toCitations(evidenceRecords, correctionMatches),
         usage: {
           plan: planUsage,
           evaluateFinal: evaluateFinalUsage,
@@ -240,6 +268,7 @@ export class RagOrchestratorService {
         model: process.env.RAG_LLM_MODEL ?? 'gpt-4.1',
         singleSourceQuery,
         validationSkipped: true,
+        correctionsUsed,
       };
     }
 
@@ -255,13 +284,14 @@ export class RagOrchestratorService {
     const skipValidation = singleSourceQuery && !plan.requires_exhaustive_retrieval;
 
     if (skipValidation) {
+      void this.recordCorrectionMatches(correctionsUsed);
       return {
         answer: generated.text,
         abstained: false,
         clarificationRequested: false,
         nextAction,
         sourcesUsed: requiredSources.map((s) => s.key),
-        citations: this.toCitations(evidenceRecords),
+        citations: this.toCitations(evidenceRecords, correctionMatches),
         usage: {
           plan: planUsage,
           evaluateFinal: evaluateFinalUsage,
@@ -271,10 +301,12 @@ export class RagOrchestratorService {
         model: generated.model,
         singleSourceQuery,
         validationSkipped: true,
+        correctionsUsed,
       };
     }
 
     const validation = await this.validateLightly(generated.text, evidenceContext);
+    if (validation.data.valid) void this.recordCorrectionMatches(correctionsUsed);
 
     return {
       answer: validation.data.valid ? generated.text : ABSTAIN_VALIDATION_FAILED_TEXT,
@@ -282,7 +314,7 @@ export class RagOrchestratorService {
       clarificationRequested: false,
       nextAction,
       sourcesUsed: requiredSources.map((s) => s.key),
-      citations: this.toCitations(evidenceRecords),
+      citations: this.toCitations(evidenceRecords, correctionMatches),
       usage: {
         plan: planUsage,
         evaluateFinal: evaluateFinalUsage,
@@ -293,7 +325,38 @@ export class RagOrchestratorService {
       model: generated.model,
       singleSourceQuery,
       validationSkipped: false,
+      correctionsUsed,
     };
+  }
+
+  // ---------------------------------------------------------------------
+  // Correcciones del equipo (best-effort)
+  // ---------------------------------------------------------------------
+  private async findCorrections(question: string): Promise<MatchedCorrection[]> {
+    try {
+      const { matches } = await this.corrections.findRelevant(question);
+      if (matches.length) {
+        this.logger.log(
+          `Correcciones aplicables: ${matches
+            .map((match) => `${match.id}(${match.similarity.toFixed(3)})`)
+            .join(', ')}`,
+        );
+      }
+      return matches;
+    } catch (error: any) {
+      this.logger.warn(
+        `No se pudieron buscar correcciones, se sigue sin ellas: ${error?.message ?? error}`,
+      );
+      return [];
+    }
+  }
+
+  private async recordCorrectionMatches(correctionsUsed: Array<{ id: string }>) {
+    try {
+      await this.corrections.markMatched(correctionsUsed.map((item) => item.id));
+    } catch (error: any) {
+      this.logger.warn(`No se pudo registrar el uso de correcciones: ${error?.message ?? error}`);
+    }
   }
 
   // ---------------------------------------------------------------------
@@ -668,6 +731,7 @@ export class RagOrchestratorService {
       'Recibes una pregunta y evidencia documental recuperada tras una búsqueda ampliada (correctiva o de catálogo completo).',
       'Decide si esa evidencia es suficiente y temáticamente correcta para responder la pregunta con seguridad, sin inventar ni asumir nada que no esté en el texto.',
       'Si la evidencia no cubre la pregunta, o solo cubre un tema relacionado pero distinto, marca final_sufficient=false.',
+      'Las "RESPUESTAS CORREGIDAS POR EL EQUIPO", si aparecen, son evidencia válida revisada por personas: si una responde exactamente a la pregunta, la evidencia es suficiente.',
       'Responde SOLO el JSON del schema.',
     ].join('\n');
 
@@ -700,6 +764,8 @@ export class RagOrchestratorService {
       'Respondes ÚNICAMENTE con información presente en la evidencia documental que se te entrega. No inventas datos, cifras, plazos ni reglas que no estén en el texto.',
       'Si la evidencia no alcanza para una parte de la pregunta, dilo explícitamente en vez de completarlo por tu cuenta.',
       'No prometas nada que no esté respaldado literalmente por la evidencia.',
+      'La evidencia puede empezar con "RESPUESTAS CORREGIDAS POR EL EQUIPO": son respuestas revisadas por personas. Si una corrección responde a lo mismo que se pregunta ahora, úsala y, si contradice a la documentación, prevalece la corrección. Si la corrección trata de otro caso (otro producto, medida, país o situación), ignórala.',
+      'No menciones que existen correcciones ni de dónde sale cada dato; responde directamente.',
     ].join('\n');
 
     const userPrompt = [
@@ -743,6 +809,7 @@ export class RagOrchestratorService {
       'Recibes una respuesta ya generada y la evidencia documental que la respalda.',
       'Marca valid=false SOLO si la respuesta afirma algo que no está respaldado por la evidencia (una cifra, plazo, regla o promesa inventada o incorrecta).',
       'No seas excesivamente estricto: una respuesta que resume o reformula fielmente la evidencia es válida.',
+      'Las "RESPUESTAS CORREGIDAS POR EL EQUIPO" cuentan como evidencia válida y prevalecen sobre la documentación si se contradicen.',
       'Responde SOLO el JSON del schema.',
     ].join('\n');
 
@@ -781,11 +848,23 @@ export class RagOrchestratorService {
       model: process.env.RAG_LLM_MODEL ?? 'gpt-4.1',
       singleSourceQuery: false,
       validationSkipped: true,
+      correctionsUsed: [],
     };
   }
 
-  private toCitations(records: RetrievedRecord[]) {
-    return records.map((record) => ({
+  private toCitations(records: RetrievedRecord[], corrections: MatchedCorrection[] = []) {
+    const correctionCitations = corrections.map((correction) => ({
+      providerResourceId: `correction:${correction.id}`,
+      datasetId: null,
+      documentId: null,
+      documentName: 'Corrección revisada por el equipo',
+      segmentId: null,
+      score: Number(correction.similarity.toFixed(4)),
+      excerpt: correction.answer.slice(0, 500),
+      metadata: { sourceKey: 'correction', correctionId: correction.id } as Record<string, unknown>,
+    }));
+
+    const documentCitations = records.map((record) => ({
       providerResourceId: record.segmentId || null,
       datasetId: record.datasetId || null,
       documentId: record.documentId || null,
@@ -793,7 +872,9 @@ export class RagOrchestratorService {
       segmentId: record.segmentId || null,
       score: record.score,
       excerpt: record.content.slice(0, 500),
-      metadata: { sourceKey: record.sourceKey },
+      metadata: { sourceKey: record.sourceKey } as Record<string, unknown>,
     }));
+
+    return [...correctionCitations, ...documentCitations];
   }
 }

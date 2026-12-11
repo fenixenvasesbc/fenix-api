@@ -35,6 +35,8 @@ Flujo de una respuesta:
 4. **Generar** una respuesta basada únicamente en la evidencia.
 5. **Validar** con un LLM que la respuesta esté respaldada. Se omite si se usó una sola fuente y no era una búsqueda exhaustiva.
 
+En paralelo a la recuperación (paso 2) se buscan **correcciones del equipo** parecidas a la pregunta resuelta (ver "Correcciones" más abajo). Si las hay, van por delante de la evidencia documental en la evaluación, la generación y la validación.
+
 Limitación conocida: la evaluación de suficiencia es por longitud, no por tema, y puede dar por buena una evidencia no vacía pero de otro asunto.
 
 ## Roles
@@ -42,7 +44,7 @@ Limitación conocida: la evaluación de suficiencia es por longitud, no por tema
 | Acción | Roles |
 |---|---|
 | Consultar, sesiones y feedback | `ADMIN`, `SALES` (y `SUPPORT`, `SALES_MANAGER` por herencia) |
-| Revisión de feedback, conocimiento | `ADMIN`, `SALES_MANAGER` |
+| Revisión de feedback, correcciones, conocimiento | `ADMIN`, `SALES_MANAGER` |
 | Uso por cuenta | `ADMIN` |
 
 ## Endpoints
@@ -76,7 +78,7 @@ Respuesta:
 Reglas:
 
 - Con `sessionId`, la pregunta continúa esa sesión (se usa el historial reciente, `RAG_MAX_HISTORY_TURNS`).
-- Pregunta y respuesta quedan en `AssistantMessage`, con el modelo usado; las citas, en `AssistantCitation`.
+- Pregunta y respuesta quedan en `AssistantMessage`, con el modelo usado; las citas, en `AssistantCitation`. Si se usó una corrección, aparece como cita "Corrección revisada por el equipo" (`metadata.sourceKey = 'correction'`).
 - `usage.total_price` es un **coste estimado**: tokens reales de todas las llamadas LLM de la respuesta × precio configurado (`RAG_LLM_PRICE_INPUT_PER_1M`/`_OUTPUT_PER_1M`, por defecto 2 y 8 USD).
 - Adjuntar archivos en el chat no está soportado; la SPA muestra el botón deshabilitado.
 
@@ -91,11 +93,45 @@ Body: `{ "rating": "HELPFUL" | "NOT_HELPFUL", "reason": "...", "editedText": "op
 
 ### Revisión de feedback negativo
 
-- `GET /assistant/feedback/review?status=&page=&limit=`: cola de valoraciones `NOT_HELPFUL`.
-- `POST /assistant/feedback/:feedbackId/annotate` con `{ question?, answer }`: crea una anotación pregunta/respuesta en Dify y marca el feedback como `ANNOTATED`. Si no se envía `question`, se usa la pregunta original del usuario.
+- `GET /assistant/feedback/review?status=&page=&limit=`: cola de valoraciones `NOT_HELPFUL`. Cada elemento trae la pregunta original y, si ya se corrigió, `correction` (`id`, `isActive`, `matchCount`).
+- `POST /assistant/feedback/:feedbackId/annotate` con `{ question?, answer }`: guarda la respuesta correcta como **corrección** (`AssistantAnswerCorrection`) vinculada al feedback y lo marca `ANNOTATED`. Sin `question`, se usa la pregunta original del usuario; conviene ajustarla para que describa bien el caso.
 - `POST /assistant/feedback/:feedbackId/dismiss`: marca el feedback como `DISMISSED`.
 
-Nota: las anotaciones de Dify las aplicaba el chat de Dify. Con el RAG nativo (ADR-005), el orquestador **no consulta anotaciones**, así que hoy una respuesta anotada no corrige automáticamente las siguientes respuestas. Para corregir el conocimiento hay que actualizar el documento (doc 16b).
+En la SPA, la tarjeta "Sugerencias de mejora" de `/dashboard/asistente` permite editar pregunta y respuesta antes de "Guardar corrección".
+
+### Correcciones
+
+Respuestas revisadas por el equipo que el asistente usa como evidencia prioritaria. Sustituyen a las anotaciones de Dify, que el RAG nativo no consultaba.
+
+Cómo se aplican:
+
+1. Tras resolver la pregunta (paso 1), se calcula su embedding (`RAG_EMBEDDING_MODEL`, por defecto `text-embedding-3-small`) y se compara por similitud coseno con la pregunta de cada corrección activa.
+2. Se toman las que superan `RAG_CORRECTION_MIN_SIMILARITY` (0,82 por defecto), hasta `RAG_CORRECTION_MAX_RESULTS` (3), de mayor a menor similitud.
+3. Se anteponen a la evidencia documental bajo el encabezado "RESPUESTAS CORREGIDAS POR EL EQUIPO". El LLM las usa si responden a lo mismo que se pregunta y, si contradicen a la documentación, prevalecen. Si tratan de otro caso (otro producto, medida o país), las ignora.
+4. Cuentan también como evidencia en la evaluación de suficiencia y en la validación.
+5. Si la respuesta se entrega (no se abstiene), se incrementa `matchCount` y se actualiza `lastMatchedAt` de cada corrección usada.
+
+Reglas:
+
+- Es best-effort: si falla el cálculo de embeddings, se responde como siempre, sin correcciones (queda un warning en logs).
+- Los embeddings se calculan al crear o editar la pregunta y, si faltan o cambió el modelo, en la siguiente consulta (una sola llamada para la pregunta y todas las pendientes).
+- `RAG_CORRECTIONS_ENABLED=false` desactiva el mecanismo sin tocar código.
+- Coste: una llamada de embeddings por consulta (fracciones de céntimo); no se suma al coste estimado mostrado en la UI.
+
+Endpoints (`ADMIN`, `SALES_MANAGER`):
+
+| Método | Endpoint | Uso |
+|---|---|---|
+| `GET` | `/assistant/corrections?status=active\|inactive\|all&search=&page=&limit=` | Listar (por defecto todas; la SPA muestra activas). |
+| `POST` | `/assistant/corrections` | Crear a mano `{ question, answer }`. |
+| `PATCH` | `/assistant/corrections/:correctionId` | Editar `question`, `answer` y/o `isActive`. Cambiar la pregunta recalcula el embedding. |
+| `DELETE` | `/assistant/corrections/:correctionId` | Eliminar. El feedback de origen sigue como `ANNOTATED`. |
+
+Todas las operaciones quedan en `AssistantAuditEvent` (`CORRECTION_CREATE`, `CORRECTION_UPDATE`, `CORRECTION_DELETE`; el anotado, como `FEEDBACK_ANNOTATE` con `provider = 'FENIX'`).
+
+En la SPA, la tarjeta "Correcciones del asistente" permite buscar, crear, editar, activar/desactivar y eliminar, y muestra cuántas veces se ha usado cada una.
+
+Migración `20261211180000_assistant_answer_corrections`: crea la tabla y convierte en correcciones las anotaciones hechas antes en Dify (pregunta y respuesta del evento de auditoría del anotado). Sus embeddings se calculan en la primera consulta.
 
 ### Uso por cuenta (`GET /assistant/usage-by-account`)
 
@@ -106,7 +142,8 @@ Por cada cuenta: número de sesiones, de mensajes y fecha del último uso.
 - `AssistantSession`: sesión del usuario (`provider`, cuenta).
 - `AssistantMessage`: pregunta o respuesta, con `model`, `usage` y, si `ASSISTANT_LOG_PROMPTS=true`, el payload crudo.
 - `AssistantCitation`: fragmentos usados como evidencia.
-- `AssistantFeedback`: valoración, estado de revisión (`ANNOTATED`/`DISMISSED`) e id de la anotación en Dify.
+- `AssistantFeedback`: valoración y estado de revisión (`ANNOTATED`/`DISMISSED`). `difyAnnotationId` es histórico.
+- `AssistantAnswerCorrection`: corrección del equipo (`question`, `answer`, `isActive`, `embedding`, `embeddingModel`, `sourceFeedbackId`, `matchCount`, `lastMatchedAt`).
 - `AssistantAuditEvent`: auditoría de consultas, feedback y gestión del conocimiento.
 - `AssistantKnowledgeImport`: importaciones de documentos (doc 16b).
 
@@ -119,7 +156,8 @@ Por cada cuenta: número de sesiones, de mensajes y fecha del último uso.
 | `RAG_TOP_K`, `RAG_TOP_K_FULL_DOC`, `RAG_MIN_EVIDENCE_CHARS`, `RAG_MAX_HISTORY_TURNS`, `RAG_LLM_TIMEOUT_MS` | Ajustes del orquestador. |
 | `RAG_CATALOGO_FULL_DOC_METADATA_KEY` / `_VALUE` | Metadata que identifica el catálogo completo. |
 | `RAG_LLM_PRICE_INPUT_PER_1M`, `RAG_LLM_PRICE_OUTPUT_PER_1M`, `RAG_LLM_PRICE_CURRENCY` | Coste estimado mostrado en la UI. |
-| `DIFY_BASE_URL`, `DIFY_APP_API_KEY`, `DIFY_KNOWLEDGE_API_KEY`, `DIFY_RETRIEVAL_SEARCH_METHOD` | Acceso a Dify (recuperación, conocimiento y anotaciones). |
+| `RAG_CORRECTIONS_ENABLED`, `RAG_EMBEDDING_MODEL`, `RAG_CORRECTION_MIN_SIMILARITY`, `RAG_CORRECTION_MAX_RESULTS` | Correcciones del equipo (por defecto activadas, `text-embedding-3-small`, 0,82 y 3). |
+| `DIFY_BASE_URL`, `DIFY_APP_API_KEY`, `DIFY_KNOWLEDGE_API_KEY`, `DIFY_RETRIEVAL_SEARCH_METHOD` | Acceso a Dify (recuperación y gestión del conocimiento). |
 | `DIFY_DATASET_CATALOGO_MEDIDAS`, `DIFY_DATASET_PRODUCTO_IMPRESION`, `DIFY_DATASET_OPERACIONES_FACTURACION`, `DIFY_DATASET_BASE_AGENTE` | Id del dataset de cada fuente (ver doc 16b). |
 
 ## Seguridad

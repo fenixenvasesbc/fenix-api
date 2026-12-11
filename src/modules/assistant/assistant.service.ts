@@ -21,6 +21,7 @@ import { DifyClient, DifyRequestError } from './dify.client';
 import { PDFParse } from 'pdf-parse';
 import { AssistantKnowledgeTransformService } from './assistant-knowledge-transform.service';
 import { RagOrchestratorService } from './rag/rag-orchestrator.service';
+import { AssistantCorrectionsService } from './assistant-corrections.service';
 import { getConfiguredDatasets as getConfiguredDatasetsFromRegistry } from './rag/dataset-registry';
 
 type AuthUser = {
@@ -45,6 +46,7 @@ export class AssistantService {
     private readonly difyClient: DifyClient,
     private readonly transformService: AssistantKnowledgeTransformService,
     private readonly ragOrchestrator: RagOrchestratorService,
+    private readonly corrections: AssistantCorrectionsService,
   ) {}
 
   // NOTA: hasta esta versión, este método llamaba al Chatflow de Dify
@@ -388,6 +390,7 @@ export class AssistantService {
       include: {
         message: { include: { session: true } },
         reviewedByUser: { select: { id: true, email: true } },
+        correction: { select: { id: true, isActive: true, matchCount: true } },
       },
     });
     const total = await this.prisma.assistantFeedback.count({ where });
@@ -414,6 +417,7 @@ export class AssistantService {
           reviewedAt: item.reviewedAt,
           reviewedBy: item.reviewedByUser,
           difyAnnotationId: item.difyAnnotationId,
+          correction: item.correction,
           message: {
             id: item.message.id,
             content: item.message.content,
@@ -445,7 +449,7 @@ export class AssistantService {
     });
     if (!feedback) throw new NotFoundException('Feedback not found');
     if (feedback.status === AssistantFeedbackReviewStatus.ANNOTATED) {
-      throw new BadRequestException('Este feedback ya fue convertido en anotacion');
+      throw new BadRequestException('Este feedback ya tiene una corrección guardada');
     }
 
     let question = input.question?.trim();
@@ -469,49 +473,108 @@ export class AssistantService {
     const answer = input.answer.trim();
     if (!answer) throw new BadRequestException('answer is required');
 
-    let annotation: { id: string } | null = null;
-    try {
-      annotation = await this.difyClient.createAnnotation({ question, answer });
-    } catch (error: any) {
-      const errorMessage = error?.message ?? 'No se pudo crear la anotacion en Dify';
-      await this.prisma.assistantAuditEvent.create({
+    // La correccion se guarda en Fenix (AssistantAnswerCorrection) y el
+    // orquestador RAG la usa como evidencia prioritaria en preguntas
+    // parecidas. Antes se creaba una anotacion en la app de chat de Dify,
+    // que el RAG nativo (ADR-005) no consulta.
+    const { updated, correction } = await this.prisma.$transaction(async (tx) => {
+      const correction = await this.corrections.create({
+        userId: input.user.userId,
+        question: question!,
+        answer,
+        sourceFeedbackId: feedback.id,
+        tx,
+      });
+
+      const updated = await tx.assistantFeedback.update({
+        where: { id: input.feedbackId },
+        data: {
+          status: AssistantFeedbackReviewStatus.ANNOTATED,
+          reviewedAt: new Date(),
+          reviewedByUserId: input.user.userId,
+          editedText: answer,
+        },
+      });
+
+      await tx.assistantAuditEvent.create({
         data: {
           userId: input.user.userId,
           accountId: feedback.message.session.accountId,
           action: AssistantAuditAction.FEEDBACK_ANNOTATE,
-          success: false,
-          provider: 'DIFY',
-          errorMessage,
-          metadata: { feedbackId: input.feedbackId, question, answer } as Prisma.InputJsonValue,
+          success: true,
+          provider: 'FENIX',
+          providerId: correction.id,
+          metadata: {
+            feedbackId: input.feedbackId,
+            correctionId: correction.id,
+            question,
+            answer,
+          } as Prisma.InputJsonValue,
         },
       });
-      throw new BadRequestException(errorMessage);
-    }
 
-    const updated = await this.prisma.assistantFeedback.update({
-      where: { id: input.feedbackId },
-      data: {
-        status: AssistantFeedbackReviewStatus.ANNOTATED,
-        reviewedAt: new Date(),
-        reviewedByUserId: input.user.userId,
-        difyAnnotationId: annotation.id,
-        editedText: answer,
-      },
+      return { updated, correction };
     });
 
-    await this.prisma.assistantAuditEvent.create({
-      data: {
-        userId: input.user.userId,
-        accountId: feedback.message.session.accountId,
-        action: AssistantAuditAction.FEEDBACK_ANNOTATE,
-        success: true,
-        provider: 'DIFY',
-        providerId: annotation.id,
-        metadata: { feedbackId: input.feedbackId, question, answer } as Prisma.InputJsonValue,
-      },
-    });
+    void this.corrections.warmEmbedding(correction.id);
 
-    return { data: updated };
+    return { data: { ...updated, correctionId: correction.id } };
+  }
+
+  // ---------------------------------------------------------------------
+  // Correcciones (ver AssistantCorrectionsService)
+  // ---------------------------------------------------------------------
+  async listCorrections(input: {
+    user: AuthUser;
+    status?: 'active' | 'inactive' | 'all';
+    search?: string | null;
+    page?: number;
+    limit?: number;
+  }) {
+    this.assertAdminOrSalesManager(input.user);
+    return this.corrections.list({
+      status: input.status ?? 'all',
+      search: input.search,
+      page: input.page ?? 1,
+      limit: input.limit ?? 20,
+    });
+  }
+
+  async createCorrection(input: { user: AuthUser; question: string; answer: string }) {
+    this.assertAdminOrSalesManager(input.user);
+    const correction = await this.corrections.create({
+      userId: input.user.userId,
+      question: input.question,
+      answer: input.answer,
+    });
+    void this.corrections.warmEmbedding(correction.id);
+    return { data: correction };
+  }
+
+  async updateCorrection(input: {
+    user: AuthUser;
+    correctionId: string;
+    question?: string;
+    answer?: string;
+    isActive?: boolean;
+  }) {
+    this.assertAdminOrSalesManager(input.user);
+    const correction = await this.corrections.update({
+      userId: input.user.userId,
+      correctionId: input.correctionId,
+      question: input.question,
+      answer: input.answer,
+      isActive: input.isActive,
+    });
+    return { data: correction };
+  }
+
+  async deleteCorrection(input: { user: AuthUser; correctionId: string }) {
+    this.assertAdminOrSalesManager(input.user);
+    return this.corrections.remove({
+      userId: input.user.userId,
+      correctionId: input.correctionId,
+    });
   }
 
   async dismissFeedback(input: { user: AuthUser; feedbackId: string }) {

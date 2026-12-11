@@ -1,9 +1,11 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   ParseUUIDPipe,
+  Patch,
   Post,
   Query,
   Req,
@@ -19,6 +21,9 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { AssistantService } from './assistant.service';
 import {
+  AssistantCorrectionCreateDto,
+  AssistantCorrectionUpdateDto,
+  AssistantCorrectionsQueryDto,
   AssistantFeedbackAnnotateDto,
   AssistantFeedbackDto,
   AssistantFeedbackReviewQueryDto,
@@ -130,6 +135,61 @@ export class AssistantController {
       user: req.user,
       feedbackId,
     });
+  }
+
+  // Correcciones de respuestas: el RAG las usa como evidencia prioritaria
+  // en preguntas parecidas (ver AssistantCorrectionsService).
+  @Roles(Role.ADMIN, Role.SALES_MANAGER)
+  @Get('corrections')
+  listCorrections(
+    @Query() query: AssistantCorrectionsQueryDto,
+    @Req() req: { user: AuthUser },
+  ) {
+    return this.assistantService.listCorrections({
+      user: req.user,
+      status: query.status,
+      search: query.search ?? null,
+      page: query.page,
+      limit: query.limit,
+    });
+  }
+
+  @Roles(Role.ADMIN, Role.SALES_MANAGER)
+  @Post('corrections')
+  createCorrection(
+    @Body() body: AssistantCorrectionCreateDto,
+    @Req() req: { user: AuthUser },
+  ) {
+    return this.assistantService.createCorrection({
+      user: req.user,
+      question: body.question,
+      answer: body.answer,
+    });
+  }
+
+  @Roles(Role.ADMIN, Role.SALES_MANAGER)
+  @Patch('corrections/:correctionId')
+  updateCorrection(
+    @Param('correctionId', new ParseUUIDPipe()) correctionId: string,
+    @Body() body: AssistantCorrectionUpdateDto,
+    @Req() req: { user: AuthUser },
+  ) {
+    return this.assistantService.updateCorrection({
+      user: req.user,
+      correctionId,
+      question: body.question,
+      answer: body.answer,
+      isActive: body.isActive,
+    });
+  }
+
+  @Roles(Role.ADMIN, Role.SALES_MANAGER)
+  @Delete('corrections/:correctionId')
+  deleteCorrection(
+    @Param('correctionId', new ParseUUIDPipe()) correctionId: string,
+    @Req() req: { user: AuthUser },
+  ) {
+    return this.assistantService.deleteCorrection({ user: req.user, correctionId });
   }
 
   // Uso del asistente por cuenta (para saber cuales cuentas lo estan usando

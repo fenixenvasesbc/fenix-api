@@ -173,6 +173,9 @@ enum AssistantAuditAction {
   KNOWLEDGE_DOCUMENT_STATUS
   FEEDBACK_ANNOTATE
   FEEDBACK_DISMISS
+  CORRECTION_CREATE
+  CORRECTION_UPDATE
+  CORRECTION_DELETE
 }
 
 enum AssistantKnowledgeImportStatus {
@@ -231,6 +234,7 @@ model User {
   createdLabelMessageRules  LabelMessageRule[]
   assistantAuditEvents      AssistantAuditEvent[]
   assistantKnowledgeImports AssistantKnowledgeImport[]
+  assistantAnswerCorrections AssistantAnswerCorrection[] @relation("AssistantAnswerCorrectionCreatedBy")
   createdAt                 DateTime                   @default(now())
   updatedAt                 DateTime                   @updatedAt
 
@@ -593,13 +597,50 @@ model AssistantFeedback {
   reviewedAt       DateTime?
   reviewedByUserId String?
   reviewedByUser   User?                          @relation("AssistantFeedbackReviewedBy", fields: [reviewedByUserId], references: [id], onDelete: SetNull)
+  // Historico: id de la anotacion en Dify, de cuando las correcciones se
+  // guardaban como anotaciones de la app de chat de Dify (antes del RAG
+  // nativo). Hoy la correccion vive en AssistantAnswerCorrection.
   difyAnnotationId String?
+  correction       AssistantAnswerCorrection?
 
   createdAt DateTime @default(now())
 
   @@unique([messageId, userId])
   @@index([userId, createdAt])
   @@index([rating, status, createdAt])
+}
+
+// Respuesta corregida por el equipo (desde la revision de feedback negativo
+// o creada a mano). El orquestador RAG la busca por similitud semantica con
+// la pregunta resuelta y la usa como evidencia prioritaria (ver
+// rag/correction-matching.ts y AssistantCorrectionsService).
+model AssistantAnswerCorrection {
+  id String @id @default(uuid())
+
+  question String
+  answer   String
+  isActive Boolean @default(true)
+
+  // Embedding de `question`. Vacio = pendiente de calcular (se calcula la
+  // primera vez que se necesita). Si cambia RAG_EMBEDDING_MODEL, se
+  // recalcula porque embeddingModel deja de coincidir.
+  embedding      Float[]
+  embeddingModel String?
+
+  sourceFeedbackId String?            @unique
+  sourceFeedback   AssistantFeedback? @relation(fields: [sourceFeedbackId], references: [id], onDelete: SetNull)
+
+  createdByUserId String?
+  createdByUser   User?   @relation("AssistantAnswerCorrectionCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  updatedByUserId String?
+
+  matchCount    Int       @default(0)
+  lastMatchedAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([isActive])
 }
 
 model AssistantAuditEvent {

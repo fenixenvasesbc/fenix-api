@@ -7,6 +7,7 @@ import { DifyClient } from './dify.client';
 import { AssistantKnowledgeTransformService } from './assistant-knowledge-transform.service';
 import { RagLlmClient } from './rag/rag-llm.client';
 import { RagOrchestratorService } from './rag/rag-orchestrator.service';
+import { AssistantCorrectionsService } from './assistant-corrections.service';
 
 @Module({
   imports: [PrismaModule, HttpModule],
@@ -17,6 +18,7 @@ import { RagOrchestratorService } from './rag/rag-orchestrator.service';
     AssistantKnowledgeTransformService,
     RagLlmClient,
     RagOrchestratorService,
+    AssistantCorrectionsService,
   ],
   exports: [AssistantService],
 })

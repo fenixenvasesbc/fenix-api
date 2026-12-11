@@ -240,9 +240,11 @@ Detalle en [16](./16-asistente-interno-dify.md) y [16b](./16b-assistant-knowledg
 | `GET` | `/assistant/sessions[/:sessionId]` | `ADMIN`, `SALES` | Historial de sesiones. |
 | `POST` | `/assistant/messages/:messageId/feedback` | `ADMIN`, `SALES` | Valorar una respuesta. |
 | `GET` | `/assistant/feedback/review` | `ADMIN`, `SALES_MANAGER` | Cola de feedback a revisar. |
-| `POST` | `/assistant/feedback/:feedbackId/annotate` | `ADMIN`, `SALES_MANAGER` | Anotar respuesta correcta. |
+| `POST` | `/assistant/feedback/:feedbackId/annotate` | `ADMIN`, `SALES_MANAGER` | Guardar la respuesta correcta como corrección. |
 | `POST` | `/assistant/feedback/:feedbackId/dismiss` | `ADMIN`, `SALES_MANAGER` | Descartar feedback. |
 | `GET` | `/assistant/usage-by-account` | `ADMIN` | Consumo por cuenta. |
+| `GET`/`POST` | `/assistant/corrections` | `ADMIN`, `SALES_MANAGER` | Listar/crear correcciones del asistente. |
+| `PATCH`/`DELETE` | `/assistant/corrections/:correctionId` | `ADMIN`, `SALES_MANAGER` | Editar, activar/desactivar o eliminar una corrección. |
 | `GET` | `/assistant/knowledge/datasets` | `ADMIN`, `SALES_MANAGER` | Datasets de conocimiento disponibles. |
 | `GET`/`POST` | `/assistant/knowledge/imports` | `ADMIN`, `SALES_MANAGER` | Listar/subir importaciones de documentos. |
 | `GET` | `/assistant/knowledge/imports/:importId` | `ADMIN`, `SALES_MANAGER` | Detalle de una importación. |

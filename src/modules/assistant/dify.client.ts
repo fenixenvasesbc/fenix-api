@@ -114,27 +114,6 @@ export class DifyClient {
   // feedback: el admin aprueba la respuesta sugerida y queda registrada acá
   // como una anotacion real, lista para servir si "Annotation Reply" esta
   // activo en el asistente.
-  async createAnnotation(input: { question: string; answer: string }) {
-    this.assertEnabled();
-    const apiKey = this.getAppApiKey();
-
-    return this.postJson<{
-      id: string;
-      question: string;
-      answer: string;
-      hit_count: number;
-      created_at: number;
-    }>({
-      path: '/v1/apps/annotations',
-      apiKey,
-      body: {
-        question: input.question,
-        answer: input.answer,
-      },
-      operation: 'createAnnotation',
-    });
-  }
-
   async listKnowledgeDocuments(input: {
     page: number;
     limit: number;
