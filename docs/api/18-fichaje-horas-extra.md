@@ -1,64 +1,80 @@
 # Fichaje y horas extra
 
-Módulo `src/modules/time-tracking/`. Permite a los empleados fichar entrada/salida, calcula automáticamente horas extra pagables según el tipo de día (entre semana, sábado, domingo, festivo) y expone un resumen agregado por periodo para administración.
+Módulo `src/modules/time-tracking/`. Los empleados de fábrica fichan entrada y salida; el sistema calcula las horas extra pagables según el tipo de día (entre semana, sábado, domingo, festivo) y ofrece un resumen agregado por periodo. Pantalla de la SPA: **Fichaje** (`app/dashboard/fichaje`).
+
+## Roles
+
+| Grupo | Roles | Puede |
+|---|---|---|
+| Módulo | `ADMIN`, `FACTORY`, `FACTORY_MANAGER` | Fichar, listar empleados y ver los fichajes de un empleado. |
+| Gestión | `ADMIN`, `FACTORY_MANAGER` | Empleados, corrección de fichajes y su auditoría, tarifas, festivos y resumen. |
+| Purga | `ADMIN` | Borrado total del módulo. |
 
 ## Modelo
 
-- `Employee`: `contractType` (`FIJO` | `POR_HORAS`), `isActive`, `hourlyRate` (opcional, `Decimal?`, agregado 09/nov/2026 -- ver "Precio por hora individual" más abajo).
-- `TimeEntry`: un fichaje (`clockInAt`/`clockOutAt`). Al cerrarse (fichar salida o editar manualmente) se calculan y guardan `totalMinutes`, `wasCapped`, `payableHours`, `rateType`, `rateApplied`, `amount`.
-- `TimeEntryRateType` (enum): `OVERTIME_WEEKDAY`, `OVERTIME_SATURDAY`, `OVERTIME_SUNDAY`, `OVERTIME_HOLIDAY`, `HOURLY`.
-- `TimeTrackingRate`: tarifas vigentes (una fila, editable desde Configuración → Tarifas): `overtimeWeekdayRate`, `overtimeSaturdayRate`, `overtimeSundayRate`, `overtimeHolidayRate`, `hourlyRate`, `maxShiftEnabled`/`maxShiftMinutes`.
-- `PublicHoliday`: calendario de festivos cargados manualmente (fecha, nombre, alcance nacional/autonómico). Si una fecha está cargada ahí, `resolveDayType()` la trata como `HOLIDAY` sin importar el día de la semana.
+- `Employee`: `contractType` (`FIJO` | `POR_HORAS`), `isActive`, `hourlyRate` opcional (precio por hora propio).
+- `TimeEntry`: un fichaje (`clockInAt`/`clockOutAt`, `clockInByUserId`). Al cerrarse (fichar salida o editar) se calculan y guardan `totalMinutes`, `wasCapped`, `payableHours`, `rateType`, `rateApplied` y `amount`.
+- `TimeEntryRateType`: `OVERTIME_WEEKDAY`, `OVERTIME_SATURDAY`, `OVERTIME_SUNDAY`, `OVERTIME_HOLIDAY`, `HOURLY`.
+- `TimeEntryAudit`: rastro de cada corrección manual (quién, email, entrada/salida anteriores y nuevas). La relación con `TimeEntry` es `ON DELETE SET NULL`: al borrar un fichaje, su auditoría se conserva.
+- `TimeTrackingRate`: tarifas vigentes (una fila): `overtimeWeekdayRate`, `overtimeSaturdayRate`, `overtimeSundayRate`, `overtimeHolidayRate`, `hourlyRate`, `maxShiftEnabled`/`maxShiftMinutes`.
+- `PublicHoliday`: festivos cargados a mano (`date` única, `name`, `scope` `NATIONAL`/`REGIONAL`/`LOCAL`, `region` opcional).
 
-### Fix 05/dic/2026 (reportado por el usuario, solo Fenix-SPA): festivos cargados "desaparecían" al subir un archivo de otro año
+## Fichar (`POST /time-tracking/clock`)
 
-Reporte: "acabo de cargar 11 días festivos solo muestras los mismos". El backend (`TimeTrackingHolidaysService.bulkCreate()`) no tiene bug -- guarda cualquier fecha que le llegue sin importar el año. El problema está en `HolidaysPanel` (`app/dashboard/fichaje/page.tsx`, pestaña "Festivos"): la tabla está filtrada por un selector de año (`year`, default el año actual), y había dos caminos para cargar festivos de un año **distinto** al que el selector mostraba en ese momento:
+Un único endpoint alterna entrada y salida para un empleado:
 
-1. **Subida de archivo CSV**: no valida que las fechas del archivo coincidan con el `year` elegido -- si se sube el calendario completo del año siguiente mientras el selector sigue en el año actual, `bulkCreateHolidays()` los guarda bien, el toast dice "Se cargaron 11 festivo(s)", pero `loadHolidays()` vuelve a pedir el mismo año de antes -- la tabla queda exactamente igual, como si no hubiera pasado nada.
-2. **Calendario interactivo**: no tenía límite de navegación (`react-day-picker` sin `startMonth`/`endMonth`/`disabled`), así que se podía avanzar de mes hasta cruzar a enero del año siguiente (o diciembre del anterior) y seleccionar fechas ahí -- mismo resultado.
+- Si no tiene fichaje abierto, crea uno con la hora actual → `action: CLOCK_IN`.
+- Si tiene uno abierto, lo cierra con la hora actual y calcula los importes → `action: CLOCK_OUT`.
+- Rechaza empleados inactivos.
 
-**Fix** (solo frontend, nada que tocar en `fenix-api`):
-- El calendario ahora fija `startMonth`/`endMonth` al 1 de enero y 1 de diciembre del año del selector, más un `disabled={{ before, after }}` de refuerzo -- ya no se puede ni navegar ni seleccionar fuera del año elegido.
-- La subida de CSV ahora revisa el año de las fechas del archivo: si todas pertenecen a un único año distinto del seleccionado, cambia el selector a ese año automáticamente (dispara la recarga); si el archivo mezcla más de un año, el mensaje avisa que hay que revisar el selector en vez de asumir cuál mostrar.
+## Cálculo por fichaje (`computeFinancials`)
 
-### Ampliación el mismo día (pedido explícito del usuario): resaltar festivos ya cargados en el calendario
-
-Para que no se intente cargar dos veces el mismo festivo a mano: los días del calendario que ya están en `holidays` (el listado cargado para el año elegido) ahora se resaltan con un color distinto y quedan deshabilitados para click (antes se podían "seleccionar" visualmente aunque `handleCalendarSelect` ya los filtraba en silencio antes de guardar). `bulkCreate()`/`create()` en el backend ya rechazaban/saltaban fechas duplicadas -- esto es solo una mejora visual en la SPA para que se note de un vistazo, sin depender de intentarlo y que el backend lo descarte.
-
-
-## Cálculo por fichaje (`TimeEntriesService.computeFinancials`)
-
-1. Duración real del turno (sin capar, se guarda siempre para auditoría).
-2. Si `maxShiftEnabled` y se supera `maxShiftMinutes` (reloj dejado corriendo), el pago se calcula solo hasta el tope (`wasCapped = true`).
-3. Tipo de día (`resolveDayType`), por prioridad: **festivo** (si la fecha está en `PublicHoliday`) > domingo > sábado > entre semana.
+1. Duración real del turno, sin capar (se guarda siempre).
+2. Si `maxShiftEnabled` y se supera `maxShiftMinutes` (reloj dejado corriendo), el pago se calcula solo hasta el tope y el fichaje queda con `wasCapped = true` para revisión.
+3. Tipo de día, por prioridad: **festivo** (fecha cargada en `PublicHoliday`, según el día civil en Madrid) > domingo > sábado > entre semana.
 4. Contrato `FIJO`:
-   - Entre semana: solo se paga como extra lo que supere 8h (`payableHours` = horas por encima de la jornada regular).
-   - Sábado / domingo / festivo: **toda la jornada** cuenta como extra desde la primera hora, a la tarifa de ese tipo de día.
-5. Contrato `POR_HORAS`: todas las horas se pagan a `rateType = HOURLY`, sin importar el día, a `Employee.hourlyRate` si el empleado tiene uno propio configurado, o a la tarifa global `TimeTrackingRate.hourlyRate` en caso contrario (ver más abajo).
-6. Fracciones ≥ 30 min redondean a la hora completa; menos de 30 min no se pagan.
+   - Entre semana: solo es extra lo que supere 8 h.
+   - Sábado, domingo y festivo: toda la jornada es extra desde la primera hora, a la tarifa de ese tipo de día.
+5. Contrato `POR_HORAS`: todas las horas se pagan como `HOURLY`, a `Employee.hourlyRate` si lo tiene, o a la tarifa global `hourlyRate`.
+6. Fracciones de 30 min o más cuentan como hora completa; las inferiores no se pagan.
 
-## Precio por hora individual (09/nov/2026, pedido explícito del usuario)
+### Precio por hora individual
 
-Cada empleado puede tener su propio precio por hora (`Employee.hourlyRate`, `Decimal?`, opcional), configurable desde el mismo diálogo "Editar empleado" (pestaña Empleados) que ya existía para nombre/tipo de contrato/estado -- no se agregó un formulario aparte.
+- `Employee.hourlyRate` vacío → se usa la tarifa global. Con valor → reemplaza a la global solo para ese empleado y solo en el paso 5 (`POR_HORAS`).
+- Las cuatro tarifas de hora extra de contrato `FIJO` son siempre globales.
+- En `PATCH /time-tracking/employees/:id`, omitir `hourlyRate` lo deja igual y enviar `null` lo borra.
+- La pestaña Empleados muestra la columna "Precio/h" con el valor propio o "Global (Tarifas)".
 
-- Si el campo queda vacío (`null`), el empleado sigue usando la tarifa global `TimeTrackingRate.hourlyRate` (pestaña Tarifas) sin ningún cambio de comportamiento respecto a antes.
-- Si se pone un valor, ese valor reemplaza a la tarifa global **solo para ese empleado**, exclusivamente en el paso 5 de `computeFinancials()` (contrato `POR_HORAS`).
-- **No afecta a contrato `FIJO`**: las 4 tarifas de hora extra (`overtimeWeekdayRate`/`overtimeSaturdayRate`/`overtimeSundayRate`/`overtimeHolidayRate`) siguen siendo exclusivamente globales, no son configurables por empleado -- decisión explícita del usuario al definir el alcance de este cambio.
-- `CreateEmployeeDto`/`UpdateEmployeeDto.hourlyRate` acepta `number | null | undefined`: omitir el campo en un `PATCH` deja el valor actual sin cambios; mandar `null` explícito lo borra (vuelve a la tarifa global). Mismo patrón de `@ValidateIf` + `@IsOptional()` ya usado en `UpdateLeadLabelDefinitionDto.alertThresholdDays`, para que un `null` explícito no se transforme en `0` vía `@Type(() => Number)`.
-- `TimeEntriesService.clock()`/`updateEntry()` pasan `employee.hourlyRate` a `computeFinancials()`, que lo usa en vez de `rates.hourlyRate` cuando no es `null`.
-- UI: la pestaña Empleados muestra una columna "Precio/h" con el valor configurado o "Global (Tarifas)" si no tiene override. El campo del diálogo incluye el helper text explicando que solo aplica a `POR_HORAS` y que vacío = tarifa global.
-- No se tocó `TimeTrackingSummaryService` ni `TimeTrackingRatesService` -- el resumen agregado sigue funcionando igual, porque sigue leyendo `rateApplied`/`amount` ya calculados y guardados en cada `TimeEntry`, sin importar de dónde vino la tarifa.
+## Corrección de fichajes
 
-## Resumen agregado (`TimeTrackingSummaryService`, pestaña "Resumen")
+- `PATCH /time-tracking/entries/:id`: cambia entrada y/o salida de un fichaje **cerrado** y recalcula horas, tarifa e importe con las mismas reglas. La salida debe ser posterior a la entrada. Cada cambio crea un registro en `TimeEntryAudit`.
+- `GET /time-tracking/entries/:id/audit`: historial de correcciones.
+- `DELETE /time-tracking/entries/:id`: elimina el fichaje (la auditoría queda sin vínculo, no se borra).
 
-`GET /time-tracking/summary` agrupa los fichajes cerrados por periodo (día/semana/mes) y empleado, sumando horas e importe por `rateType` en columnas separadas: `overtimeWeekday*`, `overtimeSaturday*`, `overtimeSunday*`, `overtimeHoliday*`, `hourly*`, más `totalAmount` (suma de las cinco).
+## Empleados
 
-### Fix 30/oct/2026: domingo y festivo no se sumaban en el Resumen
+- `DELETE /time-tracking/employees/:id`:
+  - Si tiene un fichaje abierto, se rechaza (primero hay que fichar la salida).
+  - Sin fichajes: se borra (`deleted: true`).
+  - Con fichajes: se desactiva para conservar el histórico (`deactivated: true`).
 
-El usuario reportó que un fichaje en un festivo autonómico cargado (9 de octubre, Día de la Comunitat Valenciana) aparecía en 0,00 € en las cuatro columnas del Resumen, pese a tener la tarifa de festivo configurada (15 €/h) y el festivo correctamente cargado en el calendario.
+## Festivos
 
-Causa: el fichaje individual sí se calculaba bien (`rateType = OVERTIME_HOLIDAY`, importe correcto guardado en `TimeEntry`), pero `TimeTrackingSummaryService.summarize()` solo tenía casos `if/else if` para `OVERTIME_WEEKDAY`, `OVERTIME_SATURDAY` y `HOURLY` — un fichaje con `rateType` `OVERTIME_SUNDAY` u `OVERTIME_HOLIDAY` no entraba en ningún bucket, así que no se sumaba a ninguna columna ni al total. El dato no se perdía (seguía visible en la lista de fichajes individuales de "Mis horas"/"Empleados", que sí usa las etiquetas `'Extra domingo'`/`'Extra festivo'`), pero el Resumen lo mostraba como si no existiera.
+- `POST /time-tracking/holidays`: alta individual; rechaza una fecha ya cargada.
+- `POST /time-tracking/holidays/bulk`: carga masiva (CSV o selección en calendario). Las fechas ya cargadas se saltan sin fallar el lote; responde `{ created, skipped, errors }`. Formato de fecha `YYYY-MM-DD`.
+- En la SPA, la pestaña Festivos filtra por año:
+  - El calendario solo permite navegar y seleccionar dentro del año elegido, y marca y bloquea los días ya cargados.
+  - Si un CSV trae fechas de un único año distinto al seleccionado, el selector cambia a ese año automáticamente.
+  - Si un CSV mezcla varios años, se avisa de que hay que revisar el selector.
+- Los festivos también afectan a los envíos automáticos (repetición, reglas por etiqueta y reenganche); ver doc 06.
 
-Fix: se agregaron los buckets `overtimeSundayHours/Amount` y `overtimeHolidayHours/Amount` a `SummaryRow`, sus ramas en el `if/else if` de agregación, y se incluyeron en el cálculo de `totalAmount`. En la SPA (`app/dashboard/fichaje/page.tsx`), la pestaña Resumen ganó dos columnas nuevas ("Extra domingo", "Extra festivo") y dos tarjetas de total correspondientes, junto a las que ya existían (Extra semana, Extra sábado, Horas sueltas, Total).
+## Resumen agregado (`GET /time-tracking/summary`)
 
-`tsc --noEmit -p tsconfig.json` corrió limpio tras el cambio. No se pudo correr Jest en este entorno (misma limitación documentada en el módulo de bocetos) — se verificó por revisión manual y balance de llaves.
+Agrupa los fichajes cerrados por periodo (`groupBy`: `day`, `week` o `month`, con rango `from`/`to`) y empleado. Suma horas e importe por tipo en columnas separadas: `overtimeWeekday*`, `overtimeSaturday*`, `overtimeSunday*`, `overtimeHoliday*`, `hourly*`, más `totalAmount` (suma de las cinco). Lee los importes ya guardados en cada `TimeEntry`, así que refleja cualquier tarifa individual aplicada.
+
+## Purga total del módulo
+
+Pensada para el script de escritorio de borrado completo; solo `ADMIN`.
+
+- `GET /time-tracking/purge/preview` → `{ employees, entries, auditRecords }`.
+- `DELETE /time-tracking/purge` con `{ confirmationPhrase: "ELIMINAR TODOS LOS FICHAJES" }`. Borra en una transacción auditoría, fichajes y empleados, y devuelve los recuentos borrados. No toca tarifas ni festivos.

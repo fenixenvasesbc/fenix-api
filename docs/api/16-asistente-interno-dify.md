@@ -1,82 +1,59 @@
-# Asistente interno con Dify
+# Asistente interno
 
 ## Objetivo
 
-El asistente interno permite que usuarios de Fenix consulten conocimiento global de la empresa desde la SPA sin exponer credenciales de Dify u OpenAI en el frontend.
+El asistente permite a los usuarios de Fenix consultar el conocimiento interno de la empresa (catálogo y medidas, producto e impresión, operaciones y facturación, base del agente) desde la SPA, sin exponer credenciales de OpenAI ni de Dify en el frontend.
 
-El primer alcance es conservador:
+Alcance:
 
-- asistente de FAQs internas en español;
-- conocimiento global en Dify;
-- carga de PDFs desde Fenix solo para usuarios `ADMIN`;
-- consulta disponible para `ADMIN` y `SALES`;
-- sin acciones automáticas;
-- sin envío de mensajes a clientes;
-- sin modificaciones del CRM por parte del asistente.
+- preguntas y respuestas en español, basadas solo en la documentación cargada;
+- sin acciones automáticas, sin envío de mensajes a clientes y sin modificar el CRM;
+- pantalla `/dashboard/asistente` y chat flotante en `/dashboard/messages` (se abre sin abandonar la conversación activa).
 
-## Arquitectura
+La carga y aprobación de documentos se describe en [16b](./16b-assistant-knowledge-import.md).
+
+## Arquitectura (RAG nativo, ADR-005)
 
 ```text
 Fenix SPA
-  -> Fenix API
-    -> Dify API
-      -> OpenAI
-      -> Knowledge Dataset
+  -> Fenix API (módulo assistant)
+       -> OpenAI (planificación, evaluación, generación, validación)
+       -> Dify Knowledge Retrieval API (solo recuperación de fragmentos)
 ```
 
-La SPA nunca llama a Dify directamente. Toda llamada sale desde Fenix API.
+El razonamiento y la generación viven en `fenix-api` (`rag/rag-orchestrator.service.ts`); Dify se usa solo como base de conocimiento. No se usa el chat de Dify. Las sesiones se guardan con `provider = 'NATIVE_RAG'`.
 
-## Variables de entorno
+Flujo de una respuesta:
 
-```env
-ASSISTANT_ENABLED=true
-ASSISTANT_LANGUAGE=es
-ASSISTANT_TIMEOUT_MS=30000
-ASSISTANT_LOG_PROMPTS=false
-ASSISTANT_KNOWLEDGE_MAX_FILE_MB=25
+1. **Resolver y planificar** (LLM, salida JSON): resuelve referencias al historial reciente y decide qué fuentes consultar, con una búsqueda por fuente. Si la pregunta es ambigua sin remedio, pide aclaración.
+2. **Recuperar** en paralelo de las fuentes elegidas.
+3. **Evaluar suficiencia** (regla por longitud de evidencia). Según el resultado:
+   - **responder**: responde directamente;
+   - **buscar más**: búsqueda correctiva en las cuatro fuentes y evaluación final por LLM;
+   - **documento completo**: recupera el catálogo completo por metadata y evaluación final por LLM;
+   - **aclarar**: se abstiene y pide precisión.
+4. **Generar** una respuesta basada únicamente en la evidencia.
+5. **Validar** con un LLM que la respuesta esté respaldada. Se omite si se usó una sola fuente y no era una búsqueda exhaustiva.
 
-DIFY_BASE_URL=http://host.docker.internal:32770
-DIFY_APP_ID=33ac29c6-4d69-405b-ba15-e5bed0e430cf
-DIFY_APP_API_KEY=***
-DIFY_KNOWLEDGE_DATASET_ID=b34134ee-be65-4bd4-bc23-70c9ea57e49a
+Limitación conocida: la evaluación de suficiencia es por longitud, no por tema, y puede dar por buena una evidencia no vacía pero de otro asunto.
 
-# Opcional. Si no existe, se usa DIFY_APP_API_KEY.
-DIFY_KNOWLEDGE_API_KEY=***
+## Roles
 
-# Opcional. Defaults conservadores.
-DIFY_KNOWLEDGE_INDEXING_TECHNIQUE=high_quality
-DIFY_KNOWLEDGE_PROCESS_RULE_MODE=automatic
-```
-
-Notas:
-
-- `DIFY_BASE_URL` puede quedarse como `http://host.docker.internal:32770` porque Fenix API ya validó conectividad con Dify en la VPS.
-- `DIFY_APP_API_KEY` no debe estar en la SPA.
-- `DIFY_KNOWLEDGE_API_KEY` permite separar permisos de consulta y permisos de carga si Dify lo requiere.
-- `ASSISTANT_LOG_PROMPTS=false` evita guardar el payload crudo de Dify por defecto.
+| Acción | Roles |
+|---|---|
+| Consultar, sesiones y feedback | `ADMIN`, `SALES` (y `SUPPORT`, `SALES_MANAGER` por herencia) |
+| Revisión de feedback, conocimiento | `ADMIN`, `SALES_MANAGER` |
+| Uso por cuenta | `ADMIN` |
 
 ## Endpoints
 
-Todos requieren JWT.
-
-### Consultar asistente
-
-```http
-POST /assistant/query
-```
-
-Roles:
-
-- `ADMIN`
-- `SALES`
-
-Body:
+### Consultar (`POST /assistant/query`)
 
 ```json
 {
   "sessionId": "opcional-uuid",
   "accountId": "opcional-uuid",
-  "question": "¿Quién puede subir documentos al conocimiento?"
+  "question": "¿Qué medidas hay de la caja de pizza?"
 }
 ```
 
@@ -89,193 +66,65 @@ Respuesta:
     "messageId": "uuid",
     "answer": "Respuesta del asistente",
     "citations": [],
-    "usage": {
-      "total_tokens": 205,
-      "total_price": "0.0001384",
-      "currency": "USD"
-    },
+    "usage": { "total_tokens": 205, "total_price": "0.0012", "currency": "USD" },
     "latencyMs": 1826,
-    "providerConversationId": "id-conversacion-dify"
+    "providerConversationId": null
   }
 }
 ```
 
 Reglas:
 
-- El asistente responde en español.
-- Si `sessionId` existe, se reutiliza la conversación de Dify.
-- Cada pregunta y respuesta queda registrada en `AssistantMessage`.
-- El coste/uso devuelto por Dify queda en `usage`.
-- Las citas se guardan si Dify devuelve `metadata.retriever_resources`.
+- Con `sessionId`, la pregunta continúa esa sesión (se usa el historial reciente, `RAG_MAX_HISTORY_TURNS`).
+- Pregunta y respuesta quedan en `AssistantMessage`, con el modelo usado; las citas, en `AssistantCitation`.
+- `usage.total_price` es un **coste estimado**: tokens reales de todas las llamadas LLM de la respuesta × precio configurado (`RAG_LLM_PRICE_INPUT_PER_1M`/`_OUTPUT_PER_1M`, por defecto 2 y 8 USD).
+- Adjuntar archivos en el chat no está soportado; la SPA muestra el botón deshabilitado.
 
-### Listar sesiones
+### Sesiones
 
-```http
-GET /assistant/sessions?limit=50
-```
+- `GET /assistant/sessions?limit=50`: sesiones del usuario autenticado.
+- `GET /assistant/sessions/:sessionId`: solo el dueño. `SALES`/`SALES_MANAGER` no pueden acceder a sesiones de otra cuenta.
 
-Roles:
+### Feedback (`POST /assistant/messages/:messageId/feedback`)
 
-- `ADMIN`
-- `SALES`
+Body: `{ "rating": "HELPFUL" | "NOT_HELPFUL", "reason": "...", "editedText": "opcional" }`. Solo sobre respuestas del asistente. Único por `messageId + userId`; si el usuario cambia su valoración, se actualiza.
 
-Devuelve las sesiones del usuario autenticado.
+### Revisión de feedback negativo
 
-### Obtener una sesión
+- `GET /assistant/feedback/review?status=&page=&limit=`: cola de valoraciones `NOT_HELPFUL`.
+- `POST /assistant/feedback/:feedbackId/annotate` con `{ question?, answer }`: crea una anotación pregunta/respuesta en Dify y marca el feedback como `ANNOTATED`. Si no se envía `question`, se usa la pregunta original del usuario.
+- `POST /assistant/feedback/:feedbackId/dismiss`: marca el feedback como `DISMISSED`.
 
-```http
-GET /assistant/sessions/:sessionId
-```
+Nota: las anotaciones de Dify las aplicaba el chat de Dify. Con el RAG nativo (ADR-005), el orquestador **no consulta anotaciones**, así que hoy una respuesta anotada no corrige automáticamente las siguientes respuestas. Para corregir el conocimiento hay que actualizar el documento (doc 16b).
 
-Roles:
+### Uso por cuenta (`GET /assistant/usage-by-account`)
 
-- `ADMIN`
-- `SALES`
-
-Solo el dueño de la sesión puede leerla.
-
-### Feedback de respuesta
-
-```http
-POST /assistant/messages/:messageId/feedback
-```
-
-Roles:
-
-- `ADMIN`
-- `SALES`
-
-Body:
-
-```json
-{
-  "rating": "HELPFUL",
-  "reason": "Respondió correctamente",
-  "editedText": "opcional"
-}
-```
-
-`rating` puede ser:
-
-- `HELPFUL`
-- `NOT_HELPFUL`
-
-La combinación `messageId + userId` es única; si el usuario cambia su feedback, se actualiza.
-
-### Listar documentos del conocimiento
-
-```http
-GET /assistant/knowledge/documents?page=1&limit=20&keyword=precios
-```
-
-Rol:
-
-- `ADMIN`
-
-Fenix API reenvía la consulta a:
-
-```text
-GET /v1/datasets/{datasetId}/documents
-```
-
-### Subir PDF al conocimiento
-
-```http
-POST /assistant/knowledge/documents
-Content-Type: multipart/form-data
-```
-
-Rol:
-
-- `ADMIN`
-
-Campo:
-
-```text
-file=<archivo.pdf>
-```
-
-Restricciones iniciales:
-
-- solo PDF;
-- máximo por defecto: 25 MB;
-- el archivo se envía directamente a Dify;
-- Fenix guarda auditoría/metadata, no guarda el PDF como fuente principal.
-
-Dify recibe:
-
-```text
-POST /v1/datasets/{datasetId}/document/create-by-file
-```
-
-con:
-
-- `file`: archivo binario;
-- `data`: JSON con `indexing_technique` y `process_rule`.
+Por cada cuenta: número de sesiones, de mensajes y fecha del último uso.
 
 ## Modelo de datos
 
-Tablas agregadas:
+- `AssistantSession`: sesión del usuario (`provider`, cuenta).
+- `AssistantMessage`: pregunta o respuesta, con `model`, `usage` y, si `ASSISTANT_LOG_PROMPTS=true`, el payload crudo.
+- `AssistantCitation`: fragmentos usados como evidencia.
+- `AssistantFeedback`: valoración, estado de revisión (`ANNOTATED`/`DISMISSED`) e id de la anotación en Dify.
+- `AssistantAuditEvent`: auditoría de consultas, feedback y gestión del conocimiento.
+- `AssistantKnowledgeImport`: importaciones de documentos (doc 16b).
 
-- `AssistantSession`: sesión del usuario con Dify.
-- `AssistantMessage`: pregunta/respuesta del asistente.
-- `AssistantCitation`: fragmentos recuperados por Dify, si vienen.
-- `AssistantFeedback`: evaluación de utilidad por usuario.
-- `AssistantAuditEvent`: auditoría de consultas, feedback y gestión de knowledge.
+## Variables de entorno
+
+| Variable | Uso |
+|---|---|
+| `ASSISTANT_ENABLED`, `ASSISTANT_LANGUAGE`, `ASSISTANT_TIMEOUT_MS`, `ASSISTANT_LOG_PROMPTS` | Generales. `ASSISTANT_LOG_PROMPTS=false` por defecto. |
+| `OPENAI_BASE_URL`, `OPENAI_API_KEY`, `RAG_LLM_MODEL` | LLM (por defecto `gpt-4.1`). |
+| `RAG_TOP_K`, `RAG_TOP_K_FULL_DOC`, `RAG_MIN_EVIDENCE_CHARS`, `RAG_MAX_HISTORY_TURNS`, `RAG_LLM_TIMEOUT_MS` | Ajustes del orquestador. |
+| `RAG_CATALOGO_FULL_DOC_METADATA_KEY` / `_VALUE` | Metadata que identifica el catálogo completo. |
+| `RAG_LLM_PRICE_INPUT_PER_1M`, `RAG_LLM_PRICE_OUTPUT_PER_1M`, `RAG_LLM_PRICE_CURRENCY` | Coste estimado mostrado en la UI. |
+| `DIFY_BASE_URL`, `DIFY_APP_API_KEY`, `DIFY_KNOWLEDGE_API_KEY`, `DIFY_RETRIEVAL_SEARCH_METHOD` | Acceso a Dify (recuperación, conocimiento y anotaciones). |
+| `DIFY_DATASET_CATALOGO_MEDIDAS`, `DIFY_DATASET_PRODUCTO_IMPRESION`, `DIFY_DATASET_OPERACIONES_FACTURACION`, `DIFY_DATASET_BASE_AGENTE` | Id del dataset de cada fuente (ver doc 16b). |
 
 ## Seguridad
 
-- Dify y OpenAI son backend-only.
-- `SALES` puede consultar conocimiento, pero no puede cargar documentos.
-- `ADMIN` puede consultar y administrar documentos.
+- OpenAI y Dify solo se llaman desde el backend.
 - Las sesiones son privadas por usuario.
 - El asistente no ejecuta acciones ni envía mensajes.
-- Por defecto no se guarda el payload crudo de Dify.
-
-## Despliegue
-
-1. Aplicar migraciones:
-
-```bash
-docker compose exec api pnpm prisma migrate deploy
-```
-
-2. Agregar variables al `.env` de Fenix.
-
-3. Recrear API:
-
-```bash
-docker compose up -d --build api
-```
-
-4. Validar health Dify desde Fenix:
-
-```bash
-docker compose exec api wget -qO- http://host.docker.internal:32770/health
-```
-
-5. Probar consulta desde Fenix API con JWT desde la SPA/Postman.
-
-## Estado actual
-
-Implementado en API:
-
-- endpoints de consulta;
-- sesiones;
-- feedback;
-- listado de documentos;
-- subida de PDFs;
-- auditoría;
-- integración con Dify por variables de entorno.
-
-Implementado en SPA:
-
-- pantalla SPA `/dashboard/asistente`;
-- panel admin de subida de PDFs desde SPA;
-- visualización de citas;
-- chat flotante contextual en `/dashboard/messages` para usuarios `SALES`;
-- el chat flotante puede abrirse sin abandonar la conversación activa y no envía mensajes al cliente.
-
-Pendiente de siguiente fase:
-
-- métricas agregadas de consumo por usuario/periodo.
+- Por defecto no se guarda el payload crudo de las llamadas.

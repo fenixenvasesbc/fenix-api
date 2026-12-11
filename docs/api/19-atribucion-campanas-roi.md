@@ -117,9 +117,9 @@ Primera respuesta: el primer mensaje entrante anterior al boceto y, si el lead t
 - **Dashboard > Campañas / ROI** (ADMIN y SUPPORT): botones Semanal / Diaria y flechas por semana (martes–lunes; por defecto la última cerrada). Resumen del periodo (inversión total, mensajes, €/mensaje frente al objetivo, presupuestos, bocetos, aprobados); detalle por familia o país con mensajes, inversión, €/mensaje (rojo/verde), objetivo, presupuestos, % msg→presupuesto, bocetos, % msg→boceto, €/boceto, aprobados, % boceto→aprobado y €/aprobado; evolución por semana o día de la métrica elegida; diálogo "Inversión y objetivos" (importe diario y objetivo por familia a partir de una fecha, precargados; solo se guarda lo que cambia); tiempos de conversión.
 - **Configuración > Campañas y familias** (solo SUPPORT): etiqueta de presupuesto enviado; familias (crear, editar, activar) y equivalencias plantilla → familia (añadir con recuperación del histórico, asignar pendientes, mover, borrar si no tiene datos). Meta Ads (ADR-009): estado de la cuenta/token configurados y botón "Sincronizar ahora".
 
-## ADR-009 (06/dic/2026): integración con Meta Ads — Fase 1 (sincronizar gasto real)
+## ADR-009: integración con Meta Ads — Fase 1 (sincronizar gasto real)
 
-Pedido explícito del usuario: sincronizar la inversión real de Meta Ads y, en fases posteriores, gestionar las campañas (pausar/reanudar, presupuesto) desde Fenix. Esta sección cubre solo la **Fase 1** (lectura del gasto real); la gestión y la optimización automática están planificadas en `claude/adr-009-integracion-meta-ads.md` (Project Fenix) pero no implementadas todavía.
+Objetivo: sincronizar la inversión real de Meta Ads y, en fases posteriores, gestionar las campañas (pausar/reanudar, presupuesto) desde Fenix. Esta sección cubre solo la **Fase 1** (lectura del gasto real); la gestión y la optimización automática están planificadas en `claude/adr-009-integracion-meta-ads.md` (Project Fenix) pero no implementadas todavía.
 
 ### Modelo de datos
 
@@ -157,7 +157,7 @@ Aunque la cuenta de anuncios sea propia, Meta exige una app propia en Meta for D
 - Fase 2 (gestión: pausar/reanudar, presupuesto) y Fase 3 (optimización automática) — ver `claude/adr-009-integracion-meta-ads.md`.
 
 
-### Cargar el token de Meta Ads sin exponerlo (06/dic/2026)
+### Cargar el token de Meta Ads sin exponerlo
 
 Para que el token del System User de Meta nunca pase por un chat de IA ni
 quede en el historial de la shell, se agrego `scripts/set-meta-ads-token.sh`.
@@ -174,7 +174,7 @@ terminal:
 Requiere `curl` y `python3` en el sistema donde se ejecuta. No requiere `jq`.
 
 
-### Configurar el token via .env en vez del endpoint cifrado (07/dic/2026)
+### Configurar el token via .env en vez del endpoint cifrado
 
 A pedido del usuario, para no tener que pasar por el script interactivo ni
 por un endpoint, `MetaAdsSettingsService` ahora soporta credenciales por
@@ -195,7 +195,7 @@ siguen disponibles (utiles si en el futuro se agrega una UI o se quiere rotar
 el token sin reiniciar el servidor), pero ya no son el unico camino.
 
 
-### Mapeo completo del catálogo y listado activas/precio del mensaje (07-08/dic/2026)
+### Mapeo completo del catálogo y listado activas/precio del mensaje
 
 Pedido del usuario: "mapea todas las campañas que correspondan a mis landing
 en el sistema, incluso aunque no estén activas" y "cuando la campaña no esté
@@ -253,7 +253,7 @@ solo a familia, misma aproximación que ya usa `AcquisitionReportService`).
 Sin el query param, el comportamiento no cambia (orden `active desc, nombre
 asc`, sin filtrar). Todavía no hay UI en Fenix-SPA que use este parámetro.
 
-### Pendiente: notificaciones automáticas de Meta (webhooks) (07/dic/2026)
+### Pendiente: notificaciones automáticas de Meta (webhooks)
 
 El usuario preguntó si Meta ofrece alguna forma de enterarse automáticamente
 de cambios (campañas nuevas, cambios de estado) en vez de depender solo del

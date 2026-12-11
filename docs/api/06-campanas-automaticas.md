@@ -26,6 +26,15 @@ Estados de `LeadCampaign`:
 | `FAILED` | Falló definitivamente. |
 | `UNKNOWN` | El provider aceptó, pero falló persistencia post-provider. |
 
+### Respuesta del lead a una campaña
+
+`LeadCampaign.respondedAt` y `responseMessageId` registran si el lead respondió a un envío automático (reenganche, repetición o regla de etiqueta), para medir la tasa de respuesta en `GET /dashboard/metrics/campaign-responses` (doc 07).
+
+- Al llegar un mensaje entrante **nuevo**, se busca la `LeadCampaign` del lead en estado `SENT`, enviada antes del mensaje y aún sin respuesta.
+- Si hay varias, se atribuye a la **más reciente**, para no inflar campañas antiguas cuando se solapan envíos.
+- Cuenta cualquier mensaje entrante, aunque el lead no use la función "Responder" de WhatsApp.
+- Los reintentos del mismo webhook no vuelven a evaluarse.
+
 ## Resolución de plantilla
 
 Para enviar campaña:
@@ -97,52 +106,17 @@ Después de enviar:
 - actualiza `LeadCampaign` a `SENT`;
 - setea `Lead.reengagementSentAt`.
 
-### Fix 02/dic/2026 (pedido explicito del usuario): festivos sin perder leads
+### Festivos y lunes: ventana plegada
 
-Reenganche ya se saltaba el lunes por una regla de negocio propia (no
-relacionada con festivos) y, como el resto de schedulers de mensajeria
-automatica, no corre en fin de semana. Pero a diferencia de
-Repeticion/Reglas de mensajes -- que procesan "lo que este vencido ahora"
-y por lo tanto pueden saltarse un dia entero sin perder nada, ya que lo
-pendiente se procesa en la siguiente corrida -- Reenganche busca "lo que
-paso hace exactamente 7 dias" (`firstOutboundAt` dentro de la ventana). Si
-simplemente se hubiera agregado un chequeo de "hoy es festivo, saltar todo
-el dia" igual que en los otros dos schedulers, los leads cuyo
-`firstOutboundAt` cayo justo ese dia festivo se habrian perdido para
-siempre: ningun otro dia vuelve a mirar esa fecha.
+Reenganche no corre los lunes (regla de negocio), ni en fin de semana, ni en festivos (`PublicHoliday`). A diferencia de Repetición y de las reglas por etiqueta, que procesan "lo vencido ahora" y recuperan lo pendiente en la corrida siguiente, Reenganche busca leads cuyo `firstOutboundAt` cayó en un día concreto. Por eso no se salta simplemente el festivo: los días entre semana inmediatamente anteriores que no corrieron (lunes o festivo) **se pliegan** en la ventana de la siguiente corrida, sin perder leads (`resolveReengagementWindow()`).
 
-En cambio, `resolveReengagementWindow()` ahora recibe `holidaySet`
-(cargado una vez por corrida con `BusinessDaysService.loadHolidaySet()`) y
-generaliza el "pliegue" que ya existia solo para el caso lunes->martes:
-cualquier dia entre semana inmediatamente anterior a hoy que no haya
-corrido (sea por el lunes o por un festivo) se pliega en la ventana de la
-corrida de hoy, retrocediendo tantos dias como haga falta hasta encontrar
-un dia que si corrio. Los fines de semana se cruzan sin plegarse (no hace
-falta: el envio saliente que genera `firstOutboundAt` tambien es solo
-entre semana) pero tampoco cortan la busqueda -- un festivo en viernes se
-pliega en el martes siguiente atravesando el sabado/domingo.
-
-Ejemplos verificados (ver `reengagement-window.ts`):
-
-- Festivo un miercoles -> el jueves pliega miercoles+jueves.
-- Festivo un viernes -> el martes siguiente pliega viernes+lunes (el lunes
-  ya se saltaba por regla de negocio).
-- Festivos consecutivos martes+miercoles+jueves -> el viernes pliega los
-  tres dias.
-
-Sin festivos cargados, el comportamiento es identico al anterior (se
-verifico contra la logica original sobre 90 dias consecutivos sin
-diferencias). Las ventanas de corridas reales nunca se solapan entre si
-(verificado sobre un anio con festivos dispersos), asi que no hay riesgo
-de duplicar el enganche de un mismo lead -- la idempotencia por
-`businessWindowKey` sigue siendo una capa adicional, no la unica
-proteccion.
-
-Tope de seguridad: si se encadenaran mas de 30 dias calendario sin una
-corrida real (festivos mal cargados), el pliegue se corta ahi y el campo
-`truncated: true` en el resultado se loguea como warning
-(`stats.truncatedWindow`) para alertar que hay que revisar `PublicHoliday`
--- no deberia pasar en operacion normal.
+- Los fines de semana se atraviesan sin plegarse (no hay envíos de captación en fin de semana).
+- Ejemplos:
+  - festivo en miércoles → el jueves procesa miércoles y jueves;
+  - festivo en viernes → el martes procesa viernes y lunes;
+  - martes, miércoles y jueves festivos → el viernes procesa los tres días.
+- Las ventanas de corridas reales no se solapan; la idempotencia por `businessWindowKey` es una protección adicional.
+- Tope de seguridad: si se encadenan más de 30 días sin corrida real (festivos mal cargados), el pliegue se corta y se registra un warning (`stats.truncatedWindow`).
 
 ## Repetición
 
@@ -158,7 +132,7 @@ Scheduler:
 09:15 Europe/Madrid, lunes a viernes
 ```
 
-**Fix 02/dic/2026 (pedido explícito del usuario)**: además de no correr en fin de semana, ahora tampoco corre si hoy es un feriado cargado en `PublicHoliday` (`BusinessDaysService.isTodayBusinessDay()`, misma tabla que usa el módulo de Fichaje) -- se salta la corrida entera (`stats.holiday=1` en el log) y lo pendiente (`dueAt` ya vencido) se procesa en la siguiente corrida de un día hábil real, sin pérdida.
+No corre en fin de semana ni en festivos (`PublicHoliday`, la misma tabla que usa Fichaje). En un festivo se salta la corrida (`stats.holiday=1` en el log) y lo pendiente se procesa en el siguiente día hábil, sin pérdida.
 
 Objetivo:
 
@@ -291,9 +265,7 @@ los permisos de `ADMIN`).
 09:30 Europe/Madrid, lunes a viernes
 ```
 
-**Fix 02/dic/2026 (pedido explícito del usuario)**: además de no correr en fin de semana, ahora tampoco corre si hoy es un feriado cargado en `PublicHoliday` (`BusinessDaysService.isTodayBusinessDay()`, misma tabla que usa el módulo de Fichaje) -- se salta la corrida entera (`stats.holiday=1` en el log) y lo pendiente se procesa en la siguiente corrida de un día hábil real, sin pérdida (mismo mecanismo que ya protege el fin de semana).
-
-**Fix 30/nov/2026 (reportado por el usuario)**: antes corría los 7 días de la semana (`30 9 * * *`), a diferencia de Reenganche/Repetición (ambos L-V). El conteo de "días en etiqueta" ya usaba días hábiles, pero `BusinessDaysService.isBusinessDaysDue()` devuelve `true` de forma permanente una vez alcanzado el umbral — no vuelve a `false` el fin de semana. Una asignación que se volvía candidata un viernes después de las 9:30 (o que no se procesaba ese viernes por cualquier motivo) quedaba pendiente y la corrida de sábado/domingo la encolaba y disparaba el envío real por WhatsApp en fin de semana. Caso real: una regla de boceto envió un mensaje el domingo 29/nov/2026. Ahora el cron es `30 9 * * 1-5`: lo que queda pendiente un viernes se procesa el lunes siguiente, nunca en fin de semana.
+No corre en fin de semana ni en festivos (`PublicHoliday`): se salta la corrida y lo pendiente se procesa en el siguiente día hábil, sin pérdida. Como `isBusinessDaysDue()` sigue siendo `true` una vez alcanzado el umbral, correr solo en días hábiles es lo que garantiza que un candidato pendiente del viernes se envíe el lunes y nunca en fin de semana.
 
 Por cada regla activa:
 

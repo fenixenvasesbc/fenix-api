@@ -10,13 +10,15 @@ Todos los endpoints requieren:
 Authorization: Bearer <access_token>
 ```
 
-Roles permitidos para `/cliches`: `ADMIN` y `FACTORY`. Los usuarios `SALES`
-reciben `403 Forbidden`.
+Roles permitidos para `/cliches`: `ADMIN`, `FACTORY_MANAGER` y `CLICHE_OPERATOR`
+(y `SUPPORT` por herencia de `ADMIN`). El resto de roles, incluidos `SALES` y
+`FACTORY`, reciben `403 Forbidden`.
 
-Un administrador puede crear un usuario de fabrica con:
+Un administrador puede crear los usuarios de este módulo con:
 
 ```http
-POST /auth/factory
+POST /auth/factory-managers     # FACTORY_MANAGER (clichés + fichaje)
+POST /auth/cliche-operators     # CLICHE_OPERATOR (solo clichés)
 Content-Type: application/json
 Authorization: Bearer <admin_access_token>
 
@@ -172,7 +174,7 @@ file=<production-plan.pdf>
 
 Restricciones:
 
-- Roles permitidos: `ADMIN` y `FACTORY`.
+- Roles permitidos: `ADMIN`, `FACTORY_MANAGER` y `CLICHE_OPERATOR`.
 - Tamano maximo: 10 MB.
 - El contenido debe tener firma PDF valida.
 - Las filas repetidas para el mismo cliente, maquina y fecha se devuelven una sola vez.

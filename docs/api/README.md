@@ -16,12 +16,13 @@ Esta carpeta documenta la API backend de Fenix CRM desde el punto de vista funci
 10. [Resumen de endpoints](./09-resumen-endpoints.md)
 11. [Contratos SPA relevantes](./10-contratos-spa.md)
 12. [Almacenamiento local de media](./15-media-storage.md)
-13. [Asistente interno con Dify](./16-asistente-interno-dify.md)
+13. [Asistente interno (RAG nativo + base de conocimiento en Dify)](./16-asistente-interno-dify.md)
 14. [Importación de conocimiento al asistente](./16b-assistant-knowledge-import.md)
 15. [Bocetos: tablero de solicitudes de diseño](./17-bocetos-design-board.md)
 16. [Fichaje y horas extra](./18-fichaje-horas-extra.md)
 17. [Atribución de captación y ROI de campañas (incluye Meta Ads)](./19-atribucion-campanas-roi.md)
 18. [Flujos de n8n de captación: reparto de leads y envío de plantillas](./20-flujos-n8n-captacion.md)
+19. [Plantillas WhatsApp globales y plantillas de campaña](./21-plantillas-whatsapp-globales.md)
 
 ### Contratos técnicos para la SPA
 

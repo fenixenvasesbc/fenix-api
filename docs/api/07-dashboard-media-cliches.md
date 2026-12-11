@@ -4,7 +4,9 @@
 
 ### Objetivo
 
-Calcular métricas comerciales de respuesta por plantilla/cuenta, incluyendo primeros mensajes y reenganches.
+Calcular métricas comerciales: respuesta a primeros mensajes, respuesta a campañas automáticas y consumo (coste) de WhatsApp por cuenta.
+
+En todos los endpoints `SUPPORT` se comporta como `ADMIN`, y `SALES_MANAGER` como `SALES` (solo su cuenta), salvo donde se indica.
 
 ### Endpoint general
 
@@ -38,11 +40,31 @@ Uso:
 
 - Consultar métricas de una cuenta específica enviando `accountId` en body.
 
+### Consumo por cuenta
+
+```http
+GET /dashboard/metrics/spend?from=&to=
+```
+
+- Suma `totalPrice` de los mensajes salientes con precio informado por YCloud en el rango, agrupado por cuenta, moneda y categoría de precio (`pricingCategory`), con el número de mensajes.
+- `ADMIN`: todas las cuentas. `SALES`/`SALES_MANAGER`: solo su cuenta.
+
+### Respuesta a campañas automáticas
+
+```http
+GET /dashboard/metrics/campaign-responses?from=&to=&type=&accountId=
+```
+
+- Tasa de respuesta del lead a cada `LeadCampaign` (ADR-006), agrupada por tipo y plantilla enviada.
+- `type` opcional: `WEEK1_REENGAGEMENT`, `REPETITION_REMINDER` o `LABEL_RULE`.
+- `ADMIN`: global, o acotado a `accountId`. `SALES`/`SALES_MANAGER`: siempre su cuenta.
+- Detalle de cómo se registra la respuesta en doc 06.
+
 ## Media upload
 
 ### Objetivo
 
-Subir archivos a YCloud para usarlos en mensajes media.
+Subir archivos para usarlos en mensajes media. El almacenamiento local, la retención y la subida de adjuntos de bocetos (`/media/upload-internal`) se describen en doc 15.
 
 Endpoint:
 
@@ -50,22 +72,20 @@ Endpoint:
 POST /media/upload
 ```
 
-Roles:
-
-- `ADMIN`
-- `SALES`
+Roles: `ADMIN`, `SUPPORT`, `SALES`, `SALES_MANAGER`, `DESIGNER`, `DESIGNER_MANAGER`.
 
 Reglas:
 
-- Usa `multipart/form-data`.
-- Campo de archivo: `file`.
-- Límite: 16 MB.
+- Usa `multipart/form-data`, campo `file`.
+- Límite de Fenix: 100 MB (techo de seguridad; YCloud aplica límites menores por tipo de media).
 - El archivo se mantiene en memoria durante la subida.
-- Se resuelve `accountId` desde el usuario.
+- Cuenta destino (`accountId`):
 
-Restricción actual:
-
-- Para `ADMIN`, el endpoint espera que el usuario tenga contexto `accountId`; si no, rechaza.
+| Rol | Cuenta usada |
+|---|---|
+| `SALES` | Siempre la suya. |
+| `SALES_MANAGER` | La indicada en `?accountId=` (por ejemplo, al chatear como otra comercial) o, si no la envía, la suya. |
+| `ADMIN`, `SUPPORT`, `DESIGNER`, `DESIGNER_MANAGER` | `?accountId=` obligatorio; si falta, se rechaza. |
 
 ## Clichés
 
@@ -73,10 +93,7 @@ Restricción actual:
 
 Gestionar clichés/productos para fábrica y permitir importación desde plan de producción PDF.
 
-Roles permitidos:
-
-- `ADMIN`
-- `FACTORY`
+Roles permitidos: `ADMIN`, `FACTORY_MANAGER`, `CLICHE_OPERATOR` (y `SUPPORT` por herencia). `FACTORY` no tiene acceso a clichés; solo a fichaje.
 
 ### Categorías
 

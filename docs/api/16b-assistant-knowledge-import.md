@@ -120,7 +120,7 @@ Se usa `create-by-text` con `process_rule.mode = custom` y separador `\n###`.
 No se usa modo jerárquico/parent-child por problemas conocidos de indexación silenciosa vía API en algunas versiones de Dify.
 
 
-## Variables de entorno por dataset en vez de un unico JSON (07/dic/2026)
+## Variables de entorno por dataset en vez de un unico JSON
 
 A pedido del usuario: el panel de hosting donde corre fenix-api limita el
 valor de una variable de entorno a 256 caracteres, y

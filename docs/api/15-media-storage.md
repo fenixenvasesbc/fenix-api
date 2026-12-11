@@ -58,121 +58,37 @@ Controla archivos subidos por la SPA antes de que se adjunten a un `Message`.
 - `status=FAILED`: el envio asociado fallo; se conserva para diagnostico o reintento.
 - `status=EXPIRED`: el cleanup elimino el archivo temporal vencido.
 
-### Fix 28/oct/2026: adjuntos de bocetos nunca pasaban a `ATTACHED`
+### Adjuntos de bocetos
 
-Los archivos subidos via `POST /media/upload-internal` para el modulo de
-bocetos (ver `17-bocetos-design-board.md`) tambien crean un `MediaUpload`,
-pero ese flujo nunca actualiza su `status` -- a diferencia del envio
-saliente de WhatsApp, que si lo pasa a `ATTACHED` en el paso 5 de "Media
-saliente desde la SPA" arriba. El resultado: `cleanupExpiredLocalMedia()`
-los trataba igual que un upload abandonado y los borraba a los
-`MEDIA_RETENTION_DAYS` (180 dias por defecto), aunque el
-`DesignRequestAttachment` que los referencia esta pensado para persistir
-para siempre (ver ADR-004 Submodulo 8).
+Los archivos subidos con `POST /media/upload-internal` (bocetos, doc 17) también crean un `MediaUpload`, pero quedan referenciados por un `DesignRequestAttachment`, que debe persistir indefinidamente. Como no hay FK entre ambos, la limpieza diaria compara por `mediaStorageKey` antes de borrar: si un adjunto de boceto usa ese archivo, el `MediaUpload` pasa a `ATTACHED` en vez de borrarse, y ya no se vuelve a evaluar.
 
-Como no hay FK entre `MediaUpload` y `DesignRequestAttachment` (este
-ultimo solo copia `mediaUrl`/`mediaStorageKey`), el cron ahora compara por
-`mediaStorageKey` antes de borrar cada `MediaUpload` candidato: si existe
-un `DesignRequestAttachment` con esa misma clave, el cron "adopta" el
-`MediaUpload` (lo pasa a `ATTACHED` en vez de borrarlo) y no vuelve a
-tocarlo -- la comprobacion solo hace falta una vez por archivo, porque el
-filtro de `status` de la consulta ya descarta `ATTACHED` en adelante. Ver
-`MessageMediaService.cleanupExpiredLocalMedia()`.
+## Límite de tamaño en subidas
 
-## Limite de tamano en subidas (`POST /media/upload` y `/upload-internal`)
+Ambos endpoints usan Multer con `memoryStorage()`: el archivo completo pasa por la RAM del proceso antes de guardarse en disco.
 
-Ambos endpoints usan Multer con `storage: memoryStorage()` (el archivo
-completo se buffer-iza en RAM del proceso Node antes de escribirse a
-disco en `MessageMediaService.storeUploadedMedia()`), cada uno con su
-propio limite fijado en `media-upload.controller.ts`:
+| Endpoint | Límite | Motivo |
+|---|---|---|
+| `POST /media/upload` (media hacia WhatsApp) | 100 MB | Techo de seguridad de Fenix; YCloud/WhatsApp aplican límites menores por tipo de media. |
+| `POST /media/upload-internal` (adjuntos de bocetos) | 300 MB | Cubre entregas de diseño reales (PSD/AI nativos, PDF de alta resolución, vídeo corto). |
 
-- `POST /media/upload` (media saliente hacia WhatsApp via YCloud):
-  `YCLOUD_MEDIA_MAX_FILE_BYTES = 100MB`. Es un techo de seguridad del
-  lado Fenix, no viene de YCloud/WhatsApp -- la API de WhatsApp igual
-  rechaza archivos por encima de sus propios limites por tipo de media
-  (bastante menores a 100MB en la mayoria de los casos), asi que subir
-  este numero no tendria efecto util y no se toco.
-- `POST /media/upload-internal` (adjuntos del tablero de bocetos, no
-  depende de YCloud): `DESIGN_BOARD_MEDIA_MAX_FILE_BYTES = 300MB`.
+Notas:
 
-### Fix 02/dic/2026 (pedido explicito del usuario): limite de bocetos subido de 100MB a 300MB
-
-El limite de 100MB para ambos endpoints se origino en el commit que
-implemento la subida de media (`53bed43`), sin documentacion ni
-justificacion -- antes era 16MB. No habia ninguna razon de negocio
-registrada para el numero, solo para el modulo de bocetos.
-
-Antes de subirlo se verifico que no introdujera un riesgo nuevo:
-
-1. **Retencion/borrado automatico**: el cron diario de limpieza
-   (`cleanupExpiredLocalMedia()`, ver seccion "Fix 28/oct/2026" arriba)
-   ya protege los `MediaUpload` de bocetos que esten referenciados por
-   un `DesignRequestAttachment` -- los "adopta" (`status=ATTACHED`) en
-   vez de borrarlos al vencer `MEDIA_RETENTION_DAYS`. Archivos de disenio
-   mas grandes no corren mas riesgo de borrado que uno pequeno.
-2. **RAM por `memoryStorage()`**: 300MB por archivo en RAM durante la
-   subida es un salto moderado frente a 100MB; sigue siendo seguro para
-   el volumen de subidas concurrentes esperado en bocetos (subidas
-   manuales de disenadores/comerciales, no un flujo masivo). Si en el
-   futuro se necesita subir recurrentemente por encima de esto, conviene
-   migrar `upload-internal` a `diskStorage()`/streaming en vez de seguir
-   subiendo el numero, para no arriesgar memoria del proceso con varias
-   subidas grandes en paralelo.
-3. **Sin limite adicional aguas abajo**: no hay `bodyParser`/`json()`
-   limit en `src/main.ts` que recorte antes (Multer maneja el stream
-   multipart directamente), y no existe todavia validacion de tamano en
-   la SPA (el usuario podria ver el error generico de Multer en vez de
-   un mensaje claro -- pendiente, no implementado en este fix).
-
-300MB cubre con margen los formatos reales de entrega de disenio (PSD/AI
-nativos, PDFs de alta resolucion, mockups en video corto) sin acercarse a
-un uso de RAM peligroso por subida. `/media/upload` (YCloud) no se
-modifico.
+- Si se necesitara subir habitualmente por encima de 300 MB, conviene pasar `upload-internal` a `diskStorage()`/streaming en vez de subir el número, para no arriesgar memoria con varias subidas en paralelo.
+- La SPA no valida tamaño antes de subir; el usuario ve el error genérico de Multer.
 
 ## Tipos de archivo permitidos en bocetos (`POST /media/upload-internal`)
 
-`MediaUploadService.uploadInternal()` valida el tipo contra un allowlist
-propio (`allowedInternalMimeTypes`) -- no hay `fileFilter` de Multer ni
-validacion de tipo en la SPA (`design-request-attachment-picker.tsx` no
-tiene atributo `accept` ni valida nada antes de subir), asi que esta
-funcion es el unico punto de control.
+`MediaUploadService.uploadInternal()` es el único punto de control (la SPA no filtra tipos). Acepta:
 
-### Fix 09/dic/2026 (pedido explicito del usuario): aceptar .EPS, .AI, .PSD y .SVG
+| Grupo | Tipos |
+|---|---|
+| Imagen | JPEG, PNG, WEBP, GIF, SVG |
+| Diseño | PSD, AI, EPS (varios mimetypes de Adobe/PostScript) |
+| Vídeo | MP4, WEBM, 3GPP, QuickTime |
+| Audio | AAC, MP4, MPEG, AMR, OGG, WEBM, WAV |
+| Documentos | TXT, PDF, Word, Excel, PowerPoint (antiguos y OOXML) |
 
-El modulo de bocetos recibe entregas de disenio que llegan nativas en
-estos formatos (mockups en Photoshop/Illustrator, logos vectoriales) y
-el allowlist no los contemplaba -- se agregaron:
-
-- `image/svg+xml` (SVG)
-- `image/vnd.adobe.photoshop`, `application/x-photoshop`,
-  `application/photoshop`, `image/x-psd` (PSD)
-- `application/postscript`, `application/illustrator`,
-  `application/vnd.adobe.illustrator` (AI)
-- `image/eps`, `image/x-eps`, `application/eps` (EPS; el `.ai` clasico
-  tambien es PostScript y puede llegar con `application/postscript`)
-
-El navegador/SO no reporta el mimetype de PSD/AI/EPS de forma
-consistente -- es comun que lleguen como `application/octet-stream` o
-con `mimetype` vacio, a diferencia de SVG que si es confiable
-(`image/svg+xml`). Por eso se agrego ademas un fallback por
-**extension** (`DESIGN_FILE_EXTENSIONS = ['.eps', '.ai', '.psd',
-'.svg']`): si el mimetype no esta en el allowlist pero el nombre
-original del archivo (`file.originalname`) termina en una de estas
-extensiones, igual se acepta. Es la unica senial confiable que queda
-para esos formatos.
-
-No hizo falta tocar nada mas:
-
-- `MessageMediaService.resolveExtension()` ya deriva la extension de
-  `fileName`/`originalname` primero (regex), antes de caer a mapeo por
-  mimetype -- estos archivos ya se guardaban con la extension correcta
-  si lograban pasar el allowlist.
-- `mapMimeToMessageType()` ya default-ea cualquier mimetype no
-  reconocido a `MessageType.DOCUMENT` sin romper; SVG (`image/svg+xml`)
-  cae en la rama `image/*` y se beneficia del preview de miniatura ya
-  existente en el selector de adjuntos de la SPA.
-- El limite de tamano (300MB, ver seccion anterior) ya cubre con
-  margen estos formatos.
+Como navegadores y sistemas suelen enviar PSD/AI/EPS como `application/octet-stream` o sin mimetype, también se aceptan por **extensión** del nombre original: `.eps`, `.ai`, `.psd`, `.svg`. Los archivos se guardan con su extensión real; los tipos no reconocidos se tratan como `DOCUMENT`.
 
 ## Variables de entorno
 
@@ -233,16 +149,14 @@ Tambien elimina uploads temporales vencidos en `MediaUpload` con estado `UPLOADE
 
 ## Nombre de archivo al descargar (`Content-Disposition`)
 
-Pedido explicito del usuario, 27/oct/2026: los archivos se descargaban con un nombre distinto al real (el nombre que el usuario subio/vio en la UI). Causa: `/media-files/...` (`MEDIA_PUBLIC_BASE_URL`) es un dominio **distinto** al de la SPA (`app.fenixcrm.site` vs `api.fenixcrm.site`), y el atributo HTML `download="..."` de un `<a>` **solo funciona para recursos del mismo origen** — para un recurso cross-origin el navegador lo ignora y nombra el archivo segun la URL (el `storageKey`, un path interno tipo timestamp/random, no el nombre real).
+`/media-files/...` está en un dominio distinto al de la SPA (`api.fenixcrm.site` frente a `app.fenixcrm.site`), y el atributo `download` de un enlace no funciona entre orígenes distintos: el navegador nombraría el archivo con el `storageKey` interno. Por eso el nombre lo fija el servidor.
 
-La unica forma confiable de fijar el nombre de un recurso cross-origin es que el servidor lo diga via el header `Content-Disposition`. `MessageMediaController.getMedia()` (`GET /media-files/*key`) ahora acepta dos query params opcionales:
+`GET /media-files/*key` acepta dos parámetros opcionales:
 
-- `filename`: el nombre real del archivo (quien llama ya lo conoce — `Message.fileName`/`DesignRequestAttachment.fileName`/`MediaUpload.originalName` — así que viaja como parámetro en vez de que el controller busque en esas 3 tablas por `storageKey`).
-- `download=1`: fuerza `Content-Disposition: attachment` (dispara "Guardar como" con el nombre correcto). Sin este parámetro, la URL sigue funcionando igual que antes para preview inline (`<img>`/`<video>`/`<iframe>` en `AttachmentPreviewDialog` de Fenix-SPA) — forzar `attachment` ahí haría que, por ejemplo, el iframe de un PDF dispare una descarga en vez de mostrarlo.
+- `filename`: nombre real del archivo, que la SPA ya conoce (`Message.fileName`, `DesignRequestAttachment.fileName`, `MediaUpload.originalName`).
+- `download=1`: fuerza `Content-Disposition: attachment` (descarga). Sin él, la URL sirve para vista previa (`<img>`, `<video>`, `<iframe>` de PDF).
 
-Sin ninguno de los dos parámetros, el comportamiento es exactamente el de antes (sin `Content-Disposition`) — no rompe ningún otro consumidor existente de esta misma URL (chat, etc.) que todavía no pase estos parámetros.
-
-En Fenix-SPA, `buildAttachmentDownloadUrl(mediaUrl, fileName)` (`components/design-board/design-board-utils.ts`) arma la URL con ambos parámetros; lo usan los botones "Descargar" de `attachment-preview-dialog.tsx` y `design-request-detail-dialog.tsx` (módulo de bocetos).
+Sin parámetros, el comportamiento no cambia. En la SPA, `buildAttachmentDownloadUrl(mediaUrl, fileName)` arma la URL de los botones "Descargar".
 
 ## Limitaciones actuales
 

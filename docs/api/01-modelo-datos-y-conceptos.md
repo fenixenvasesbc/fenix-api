@@ -11,8 +11,16 @@ Roles:
 | Role | Descripción |
 |---|---|
 | `ADMIN` | Administración global. Puede gestionar cuentas y usuarios. |
+| `SUPPORT` | Todo lo de `ADMIN`, más configuración exclusiva (reglas por etiqueta, Meta Ads). |
 | `SALES` | Comercial. Normalmente asociado a una sola cuenta. |
-| `FACTORY` | Usuario de fábrica, usado para módulo de clichés. |
+| `SALES_MANAGER` | Jefe de ventas: todo lo de `SALES` más gestión de comerciales, etiquetas y plantillas. |
+| `DESIGNER` / `DESIGNER_MANAGER` | Diseñador / jefe de diseño; solo módulo de bocetos. |
+| `FACTORY` | Usuario de fábrica; solo fichaje. |
+| `FACTORY_MANAGER` | Jefe de fábrica: clichés y gestión de fichaje. |
+| `CLICHE_OPERATOR` | Solo módulo de clichés. |
+| `ADMINISTRATION` | Solo módulo de facturación. |
+
+Detalle de permisos y herencia de roles en [02](./02-auth-usuarios-cuentas.md).
 
 Reglas:
 
@@ -228,22 +236,11 @@ La API resuelve idioma por:
 - Solo queda sin idioma (`LEAD_WITHOUT_LANGUAGE`) un lead sin teléfono.
 - Para que la campaña se envíe a un lead con idioma `en`, la cuenta necesita la plantilla correspondiente aprobada en `en`; si no la tiene, se salta por falta de plantilla.
 
-### Fix 10/dic/2026: "Reenviar al lead" (bocetos) no aplicaba el fallback por teléfono, y `preferredLanguage` nunca se completaba al entrar por campaña
+### Dónde se aplica
 
-Bug reportado por el usuario: un lead entrado por la campaña de Italia (teléfono `+39...`) recibió, al reenviarle un boceto terminado con la ventana de 24h de WhatsApp ya cerrada, la plantilla en **español** en vez de italiano.
+- Todos los envíos de plantilla sin idioma explícito usan la misma cadena (idioma indicado → `preferredLanguage` → prefijo telefónico → `es_ES`): Reenganche, Repetición, reglas por etiqueta y `OutboundService.sendTemplateMessage()`, que incluye "Reenviar al lead" de bocetos.
 
-Se encontraron y corrigieron dos causas independientes, ambas necesarias para que la regla de "Resolución de idioma" de arriba se cumpliera de verdad en este camino:
+### Cómo se completa `preferredLanguage`
 
-**1. `OutboundService.sendTemplateMessage()` no tenía el paso 2 (fallback por teléfono).** A diferencia de los otros 3 puntos del sistema que resuelven idioma (Reenganche, Repetición, `LabelMessageRule` — los tres hacen `lead.preferredLanguage ?? leadLanguageResolverService.resolveFromPhone(lead.phoneE164)`), este método caía directo a `'es_ES'` si `lead.preferredLanguage` era `null`, sin intentar el prefijo telefónico. Es el método que usa `DesignBoardService.forwardAttachmentViaTemplate()` ("Reenviar al lead" con la ventana de 24h cerrada) y, en general, cualquier envío de plantilla sin `languageCode` explícito. Fix: se agregó `LeadLanguageResolverService` como dependencia de `OutboundModule`/`OutboundService`, con el mismo fallback:
-
-```ts
-const finalLanguage =
-  languageCode ??
-  lead.preferredLanguage ??
-  this.leadLanguageResolverService.resolveFromPhone(lead.phoneE164) ??
-  'es_ES';
-```
-
-**2. `Lead.preferredLanguage` nunca se completaba para un lead que entra por una campaña automática (n8n → YCloud → `POST /events/outbound-accepted` → `EventsService.registerOutboundAccepted()`).** Este es el único camino de creación de un lead que SÍ conoce el idioma real en el momento: el payload de YCloud trae `template.language.code` (el idioma con el que n8n mandó la primera plantilla, según la landing/campaña de origen) — de hecho el propio comentario de `Lead.preferredLanguage` en `schema.prisma` ya decía *"si viene en el payload de YCloud (ejemplo: outbound.template.language.code...)"*, pero nunca se había implementado. El campo se guardaba en el `Message` (`Message.templateLang`), nunca se copiaba al `Lead`. Fix: `registerOutboundAccepted()` ahora setea `preferredLanguage: body.template?.language?.code ?? null` al crear el lead, y además lo completa (sin pisar un valor ya existente) si el lead ya existía con `preferredLanguage: null` y este envío sí trae el idioma.
-
-**Backfill para leads ya existentes con `preferredLanguage: null`**: script `npm run leads:backfill-preferred-language` (`src/scripts/backfill-lead-preferred-language.ts`, mismo patrón dry-run/`--apply` que `campaigns:backfill-responses` de ADR-006). Para cada lead sin idioma, resuelve en este orden: (1) el `templateLang` de su primer `Message` OUTBOUND que tenga ese campo (el dato real de cuando entró, si existe), (2) si no hay ningún `Message` así, por prefijo telefónico (`LeadLanguageResolverService.resolveFromPhone()`, igual que el fallback de arriba).
+- Al registrar el primer envío de captación (`POST /events/outbound/accepted`, n8n), se toma el idioma de la plantilla enviada (`template.language.code`). Se guarda al crear el lead y también se completa si el lead ya existía sin idioma; nunca se pisa un valor existente.
+- Backfill para leads antiguos sin idioma: `npm run leads:backfill-preferred-language` (dry-run por defecto, `--apply` para escribir). Usa el `templateLang` del primer mensaje saliente o, si no hay, el prefijo telefónico.

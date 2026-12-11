@@ -8,9 +8,7 @@ Centralizar el historial WhatsApp por lead, aplicar políticas de ventana de con
 
 `ADMIN`/`SUPPORT` ven la bandeja de cualquier cuenta mandando `accountId` explícito (requerido). `SALES` solo ve/opera su propia cuenta (`user.accountId`), sin poder mandar otro `accountId`.
 
-**Pedido explícito del usuario, 28/oct/2026**: `SALES_MANAGER` gana el mismo alcance que `ADMIN` -- puede ver/operar (listar conversaciones, historial, marcar leído, cerrar/reabrir, enviar mensajes outbound, subir adjuntos, suscribirse al SSE de eventos en vivo) la bandeja de **cualquier comercial de la organización**, mandando su `accountId` explícito. A diferencia de `ADMIN`/`SUPPORT` (que no tienen cuenta propia y deben mandar `accountId` siempre), si `SALES_MANAGER` no manda `accountId`, cae a `user.accountId` -- así la bandeja sigue cargando su propia cuenta por defecto, sin romper el comportamiento que ya tenía.
-
-`resolveAccountId()` en `conversation.controller.ts`, `message.controller.ts`, `chat-events.controller.ts`, `outbound.controller.ts` y `media-upload.controller.ts` implementan esta rama para `SALES_MANAGER` (mismo patrón ya usado en `leads.controller.ts`). En `Fenix-SPA`, `app/dashboard/messages/page.tsx` muestra el selector de cuenta (antes solo `ADMIN`/`SUPPORT`) también para `SALES_MANAGER`, pero con un fallback de selección distinto: por defecto selecciona `user.accountId` (su propia cuenta), nunca la primera cuenta de la lista completa de la organización (que es el fallback que sí usa `ADMIN`).
+`SALES_MANAGER` puede ver y operar la bandeja de **cualquier comercial** (listar, historial, marcar leído, cerrar/reabrir, enviar, subir adjuntos y SSE) enviando su `accountId`. Si no lo envía, usa su propia cuenta. Lo implementa `resolveAccountId()` en los controllers de conversaciones, mensajes, chat, outbound y media. En la SPA, el selector de cuenta también aparece para `SALES_MANAGER` y por defecto selecciona su propia cuenta.
 
 ## Conversaciones
 

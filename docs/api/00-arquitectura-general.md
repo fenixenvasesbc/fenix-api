@@ -26,7 +26,7 @@ La API Fenix CRM es un backend NestJS que coordina:
 | Mensajería y bandeja | `conversation`, `message`, `outbound`, `inbound-message`, `message-status`, `chat-events` | [04](./04-mensajeria-conversaciones.md), [chat-api-contract](../chat-api-contract.md) |
 | Webhooks YCloud | `webhook`, `webhook-inbox`, `smb-state-sync`, `smb-history`, `smb-message-echoes`, `template-status`, `ycloud` | [05](./05-webhooks-ycloud.md) |
 | Campañas automáticas | `reengagement`, `repetition-reminder`, `label-message-rule(s)`, `campaign-templates` | [06](./06-campanas-automaticas.md) |
-| Plantillas globales | `global-templates`, `cloudinary` | — |
+| Plantillas globales | `global-templates`, `cloudinary` | [21](./21-plantillas-whatsapp-globales.md) |
 | Dashboard y clichés | `dashboard`, `cliches` | [07](./07-dashboard-media-cliches.md) |
 | Media | `media-upload`, `message-media` | [15](./15-media-storage.md) |
 | Asistente interno | `assistant` | [16](./16-asistente-interno-dify.md), [16b](./16b-assistant-knowledge-import.md) |

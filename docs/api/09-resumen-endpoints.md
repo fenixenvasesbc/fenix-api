@@ -114,6 +114,8 @@ Detalle en [03](./03-leads-nombres-labels-recordatorios.md) y [06](./06-campanas
 
 ## Plantillas globales y de campaña
 
+Detalle en [21](./21-plantillas-whatsapp-globales.md).
+
 | Método | Endpoint | Roles | Uso |
 |---|---|---|---|
 | `GET`/`POST` | `/templates` | `ADMIN`, `SALES_MANAGER` | Listar/crear plantillas globales. |
@@ -145,7 +147,7 @@ Detalle en [03](./03-leads-nombres-labels-recordatorios.md) y [06](./06-campanas
 
 | Método | Endpoint | Roles | Uso |
 |---|---|---|---|
-| `POST` | `/media/upload` | `ADMIN`, `SALES` | Subir media a YCloud. |
+| `POST` | `/media/upload` | `ADMIN`, `SALES`, `DESIGNER`, `DESIGNER_MANAGER` | Subir media para mensajes (ver doc 07 para la cuenta destino). |
 | `POST` | `/media/upload-internal` | `ADMIN`, `SALES`, `DESIGNER`, `DESIGNER_MANAGER` | Subir adjuntos internos (bocetos) a storage propio. |
 | `GET` | `/media-files/*key` | Público (clave no adivinable) | Servir archivos; `?filename=` y `?download=1` controlan nombre y descarga (ver doc 15). |
 
@@ -153,13 +155,13 @@ Detalle en [03](./03-leads-nombres-labels-recordatorios.md) y [06](./06-campanas
 
 | Método | Endpoint | Roles | Uso |
 |---|---|---|---|
-| `POST` | `/cliches` | `ADMIN`, `FACTORY` | Crear cliché. |
-| `GET` | `/cliches` | `ADMIN`, `FACTORY` | Listar clichés. |
-| `GET` | `/cliches/categories` | `ADMIN`, `FACTORY` | Categorías. |
-| `GET` | `/cliches/:id` | `ADMIN`, `FACTORY` | Detalle. |
-| `PATCH` | `/cliches/:id` | `ADMIN`, `FACTORY` | Actualizar. |
-| `DELETE` | `/cliches/:id` | `ADMIN`, `FACTORY` | Eliminar. |
-| `POST` | `/cliches/production-plan` | `ADMIN`, `FACTORY` | Importar PDF producción. |
+| `POST` | `/cliches` | `ADMIN`, `FACTORY_MANAGER`, `CLICHE_OPERATOR` | Crear cliché. |
+| `GET` | `/cliches` | `ADMIN`, `FACTORY_MANAGER`, `CLICHE_OPERATOR` | Listar clichés. |
+| `GET` | `/cliches/categories` | `ADMIN`, `FACTORY_MANAGER`, `CLICHE_OPERATOR` | Categorías. |
+| `GET` | `/cliches/:id` | `ADMIN`, `FACTORY_MANAGER`, `CLICHE_OPERATOR` | Detalle. |
+| `PATCH` | `/cliches/:id` | `ADMIN`, `FACTORY_MANAGER`, `CLICHE_OPERATOR` | Actualizar. |
+| `DELETE` | `/cliches/:id` | `ADMIN`, `FACTORY_MANAGER`, `CLICHE_OPERATOR` | Eliminar. |
+| `POST` | `/cliches/production-plan` | `ADMIN`, `FACTORY_MANAGER`, `CLICHE_OPERATOR` | Importar PDF producción. |
 
 ## Categorías de boceto (Configuración > Categorías)
 
@@ -179,7 +181,7 @@ Ver doc 17 para el detalle funcional completo (columnas, SLA, roles, reportes).
 | Método | Endpoint | Roles | Uso |
 |---|---|---|---|
 | `POST` | `/design-board/requests` | `ADMIN`, `SALES` | Crear solicitud de boceto desde el chat de un lead. Acepta `categoryIds?: string[]` (una o varias categorías, ver doc 17). |
-| `GET` | `/design-board/requests` | Todos los roles del módulo | Listar solicitudes (visibilidad por rol). Filtros opcionales para `DESIGNER_MANAGER`/`ADMIN`: `assignedUserId`, `createdByUserId`, `unassignedOnly=true` (solo sin diseñador asignado, pedido explicito del usuario 27/oct/2026 — prioriza sobre `assignedUserId` si llegan los dos). |
+| `GET` | `/design-board/requests` | Todos los roles del módulo | Listar solicitudes (visibilidad por rol). Filtros opcionales para `DESIGNER_MANAGER`/`ADMIN`: `assignedUserId`, `createdByUserId`, `unassignedOnly=true` (solo sin diseñador asignado; prevalece sobre `assignedUserId` si llegan los dos). |
 | `GET` | `/design-board/requests/:id` | Todos los roles del módulo | Detalle de una solicitud. |
 | `GET` | `/design-board/requests/search/quick` | Todos los roles del módulo | Buscador global de bocetos. |
 | `GET` | `/design-board/requests/archive/search` | `ADMIN`, `DESIGNER_MANAGER` | Buscar en archivados. |
