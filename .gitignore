@@ -66,3 +66,6 @@ pgdata
 
 # Script de escritorio con credenciales de ADMIN en texto plano
 /scripts/desktop-purge-fichajes/
+
+# Notas y ADRs de trabajo con Claude: solo locales, no se suben al repo
+/docs/claude/
