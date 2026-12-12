@@ -340,8 +340,23 @@ Usarlo como healthcheck de Docker o en un monitor externo. El worker no expone H
 pnpm prisma validate
 pnpm prisma generate
 pnpm exec tsc --noEmit --pretty false
+pnpm exec jest --ci
 pnpm run build
 ```
+
+## Pruebas en el pipeline de despliegue
+
+Cada push a `main` ejecuta `.github/workflows/deploy.yml` en este orden:
+
+| Job | Qué hace | Si falla |
+| --- | --- | --- |
+| `test` (Unit tests) | Instala dependencias, genera Prisma, comprueba tipos (`tsc --noEmit`) y ejecuta `jest --ci` | No se construye ni se despliega nada |
+| `build` | Construye y publica la imagen en GHCR | No se despliega |
+| `deploy` | Despliega la imagen en el VPS | — |
+
+El job `test` no usa secretos ni base de datos: las pruebas simulan Prisma y los servicios externos, y `test/setup-unit.ts` vacía las credenciales y bloquea cualquier conexión de red externa. Si una prueba necesita salir a la red, falla con `[pruebas] Conexión bloqueada`: hay que simular esa dependencia.
+
+Las pruebas `test:e2e` no se ejecutan en el pipeline (arrancan la aplicación completa).
 
 ## Checklist de despliegue para campañas
 

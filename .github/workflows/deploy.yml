@@ -15,8 +15,44 @@ env:
   IMAGE_NAME: fenixenvasesbc/fenix-api
 
 jobs:
+  # Solo existe producción: si una prueba falla, no se construye ni se
+  # despliega nada. Sin secretos ni base de datos: las pruebas lo simulan
+  # todo y test/setup-unit.ts bloquea credenciales y red externa.
+  test:
+    name: Unit tests
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Set up Node.js (misma versión que la imagen de producción)
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Generate Prisma client
+        run: pnpm exec prisma generate
+
+      - name: Type-check
+        run: pnpm exec tsc --noEmit -p tsconfig.json
+
+      - name: Run unit tests
+        run: pnpm exec jest --ci
+
   build:
     name: Validate, build and publish
+    needs: test
     runs-on: ubuntu-latest
 
     permissions:
