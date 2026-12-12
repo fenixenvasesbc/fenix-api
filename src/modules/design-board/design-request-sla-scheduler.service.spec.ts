@@ -43,7 +43,7 @@ describe('DesignRequestSlaSchedulerService', () => {
     expect(prisma.designRequest.update).not.toHaveBeenCalled();
   });
 
-  it('only queries requests overdue, not completed/approved and not already flagged', async () => {
+  it('only queries requests overdue, not completed/approved, not paused and not already flagged', async () => {
     prisma.designRequest.findMany.mockResolvedValue([]);
 
     await service.run();
@@ -55,6 +55,9 @@ describe('DesignRequestSlaSchedulerService', () => {
           completedAt: null,
           approvedAt: null,
           overdueLabelAppliedAt: null,
+          // ADR-004 Submódulo 5: una solicitud pausada tiene el plazo
+          // congelado y no debe marcarse como atrasada.
+          pausedAt: null,
         },
       }),
     );

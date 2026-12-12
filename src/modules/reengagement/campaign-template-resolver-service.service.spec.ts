@@ -1,5 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { CampaignTemplateResolverService } from '../reengagement/campaign-template-resolver-service.service';
+import { createMock } from 'src/common/testing/create-mock';
 
 describe('CampaignTemplateResolverServiceService', () => {
   let service: CampaignTemplateResolverService;
@@ -7,7 +8,9 @@ describe('CampaignTemplateResolverServiceService', () => {
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [CampaignTemplateResolverService],
-    }).compile();
+    })
+      .useMocker(createMock)
+      .compile();
 
     service = module.get<CampaignTemplateResolverService>(
       CampaignTemplateResolverService,

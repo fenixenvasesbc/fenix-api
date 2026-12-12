@@ -1,5 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { OutboundController } from './outbound.controller';
+import { createMock } from 'src/common/testing/create-mock';
 
 describe('OutboundController', () => {
   let controller: OutboundController;
@@ -7,7 +8,9 @@ describe('OutboundController', () => {
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
       controllers: [OutboundController],
-    }).compile();
+    })
+      .useMocker(createMock)
+      .compile();
 
     controller = module.get<OutboundController>(OutboundController);
   });

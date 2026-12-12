@@ -1,5 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { EventsController } from './events.controller';
+import { createMock } from 'src/common/testing/create-mock';
 
 describe('EventsController', () => {
   let controller: EventsController;
@@ -7,7 +8,9 @@ describe('EventsController', () => {
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
       controllers: [EventsController],
-    }).compile();
+    })
+      .useMocker(createMock)
+      .compile();
 
     controller = module.get<EventsController>(EventsController);
   });

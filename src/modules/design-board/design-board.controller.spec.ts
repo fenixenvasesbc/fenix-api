@@ -121,13 +121,25 @@ describe('DesignBoardController', () => {
     expect(result).resolves.toEqual({ id: 'c-1' });
   });
 
-  it('approve delegates to the service with req.user and the id', () => {
+  it('approve delegates to the service with req.user, the id and the approved/rejected selection from the body', () => {
+    service.approve.mockResolvedValue({ id: 'req-1' });
+    const dto = {
+      approvedAttachmentIds: ['att-1', 'att-2'],
+      rejectedCategoryIds: ['cat-cajas'],
+    };
+
+    const result = controller.approve(req, 'req-1', dto);
+
+    expect(service.approve).toHaveBeenCalledWith(SALES, 'req-1', ['att-1', 'att-2'], ['cat-cajas']);
+    expect(result).resolves.toEqual({ id: 'req-1' });
+  });
+
+  it('approve passes undefined selections when the body omits them (service defaults apply)', () => {
     service.approve.mockResolvedValue({ id: 'req-1' });
 
-    const result = controller.approve(req, 'req-1');
+    void controller.approve(req, 'req-1', {});
 
-    expect(service.approve).toHaveBeenCalledWith(SALES, 'req-1');
-    expect(result).resolves.toEqual({ id: 'req-1' });
+    expect(service.approve).toHaveBeenCalledWith(SALES, 'req-1', undefined, undefined);
   });
 
   it('forwardAttachment delegates to the service with req.user, the request id and the attachment id', () => {

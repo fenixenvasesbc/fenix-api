@@ -1,5 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { WebhookService } from './webhook.service';
+import { createMock } from 'src/common/testing/create-mock';
 
 describe('WebhookService', () => {
   let service: WebhookService;
@@ -7,7 +8,9 @@ describe('WebhookService', () => {
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [WebhookService],
-    }).compile();
+    })
+      .useMocker(createMock)
+      .compile();
 
     service = module.get<WebhookService>(WebhookService);
   });

@@ -1,13 +1,22 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
-import { AppNotificationType, DesignAttachmentKind, DesignRequestCountry, Role } from '@prisma/client';
+import { DesignAttachmentKind, DesignRequestCountry, Role } from '@prisma/client';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { LeadsService } from '../leads/leads.service';
 import { OutboundService } from '../outbound/outbound.service';
 import { BusinessDaysService } from 'src/common/business-days/business-days.service';
 import { ChatEventsService } from '../chat-events/chat-events.service';
+import { ChatPolicyService } from '../outbound/chat-policy.service';
+import { DesignRequestCategoriesService } from '../design-request-categories/design-request-categories.service';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { SYSTEM_LABEL_CODES } from 'src/common/constants/lead-labels';
 import { DesignBoardService, AuthUser } from './design-board.service';
+import {
+  DESIGN_REQUEST_EVENTS,
+  DesignRequestCommentedEvent,
+  DesignRequestReadyEvent,
+  DesignRequestSentToModificationEvent,
+} from './events/design-board.events';
 
 const SALES: AuthUser = { userId: 'sales-1', role: Role.SALES, accountId: 'account-1' };
 const OTHER_SALES: AuthUser = { userId: 'sales-2', role: Role.SALES, accountId: 'account-2' };
@@ -40,6 +49,32 @@ function board() {
   return { id: 'board-1', name: 'Bocetos', defaultSlaDays: 3, slaCutoffHour: 14, active: true, columns: COLUMNS };
 }
 
+// Fila de designRequest tal como la devuelve Prisma con los `include` de
+// getRequestDetail()/listRequests() (columna, categorias, lead, comentarios).
+function requestRow(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 'req-1',
+    createdByUserId: 'sales-1',
+    assignedUserId: null,
+    dueAt: new Date(Date.now() + 60 * 60 * 1000),
+    completedAt: null,
+    column: COLUMNS[0],
+    lead: null,
+    categories: [],
+    comments: [],
+    ...overrides,
+  };
+}
+
+// Campos que getRequestDetail()/listRequests() agregan a la fila (sin
+// usuarios cargados ni lead: todo null/vacio).
+const DISPLAY_FIELDS = {
+  lead: null,
+  createdByUser: null,
+  assignedUser: null,
+  categories: [],
+};
+
 describe('DesignBoardService', () => {
   let service: DesignBoardService;
   let prisma: {
@@ -55,7 +90,12 @@ describe('DesignBoardService', () => {
     };
     designRequestStatusEvent: { create: jest.Mock };
     designRequestComment: { create: jest.Mock; groupBy: jest.Mock };
-    designRequestCategoryAssignment: { groupBy: jest.Mock; findMany: jest.Mock };
+    designRequestCategoryAssignment: {
+      groupBy: jest.Mock;
+      findMany: jest.Mock;
+      deleteMany: jest.Mock;
+      createMany: jest.Mock;
+    };
     designRequestCommentView: { findMany: jest.Mock; upsert: jest.Mock };
     designRequestAttachment: {
       findFirst: jest.Mock;
@@ -66,6 +106,7 @@ describe('DesignBoardService', () => {
     appNotification: { upsert: jest.Mock; create: jest.Mock };
     user: { findUnique: jest.Mock; findMany: jest.Mock };
     lead: { findUnique: jest.Mock };
+    message: { findUnique: jest.Mock };
     $transaction: jest.Mock;
   };
   let leadsService: { setLabel: jest.Mock; removeLabel: jest.Mock };
@@ -76,6 +117,9 @@ describe('DesignBoardService', () => {
     businessDaysUntilDue: jest.Mock;
   };
   let chatEvents: { publish: jest.Mock };
+  let chatPolicyService: { getPolicy: jest.Mock };
+  let designRequestCategories: { assertActiveCategoryIds: jest.Mock };
+  let eventEmitter: { emit: jest.Mock };
   let tx: {
     designRequest: { create: jest.Mock; update: jest.Mock };
     designRequestStatusEvent: { create: jest.Mock };
@@ -119,6 +163,8 @@ describe('DesignBoardService', () => {
       // con MANAGER/ADMIN explota con "Cannot read properties of undefined".
       designRequestCategoryAssignment: {
         groupBy: jest.fn().mockResolvedValue([]),
+        deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
+        createMany: jest.fn().mockResolvedValue({ count: 0 }),
         // Pedido explicito del usuario, 21/nov/2026: getWeeklyApprovalReport
         // usa findMany (no groupBy) para el desglose por categoria, ver
         // describe('getWeeklyApprovalReport').
@@ -141,7 +187,13 @@ describe('DesignBoardService', () => {
       appNotification: { upsert: jest.fn(), create: jest.fn() },
       user: { findUnique: jest.fn(), findMany: jest.fn().mockResolvedValue([]) },
       lead: { findUnique: jest.fn() },
-      $transaction: jest.fn((callback: any) => callback(tx)),
+      message: { findUnique: jest.fn() },
+      // Igual que Prisma: $transaction acepta una funcion (transaccion
+      // interactiva, recibe `tx`) o un array de operaciones ya creadas
+      // (transaccion por lotes, resuelve con sus resultados en orden).
+      $transaction: jest.fn((arg: any) =>
+        typeof arg === 'function' ? arg(tx) : Promise.all(arg),
+      ),
     };
 
     leadsService = {
@@ -157,6 +209,15 @@ describe('DesignBoardService', () => {
       businessDaysUntilDue: jest.fn().mockReturnValue(2),
     };
     chatEvents = { publish: jest.fn().mockResolvedValue(undefined) };
+    // Por defecto la ventana de 24h de WhatsApp esta abierta (envio libre);
+    // los tests del reenvio por plantilla la cierran explicitamente.
+    chatPolicyService = {
+      getPolicy: jest.fn().mockResolvedValue({ isCustomerWindowOpen: true }),
+    };
+    designRequestCategories = {
+      assertActiveCategoryIds: jest.fn().mockResolvedValue(undefined),
+    };
+    eventEmitter = { emit: jest.fn().mockReturnValue(true) };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -166,6 +227,9 @@ describe('DesignBoardService', () => {
         { provide: OutboundService, useValue: outboundService },
         { provide: BusinessDaysService, useValue: businessDaysService },
         { provide: ChatEventsService, useValue: chatEvents },
+        { provide: ChatPolicyService, useValue: chatPolicyService },
+        { provide: DesignRequestCategoriesService, useValue: designRequestCategories },
+        { provide: EventEmitter2, useValue: eventEmitter },
       ],
     }).compile();
 
@@ -249,6 +313,18 @@ describe('DesignBoardService', () => {
         id: 'req-1',
         columnId: 'col-new',
         attachments: [{ id: 'att-1' }],
+        categories: [],
+      });
+      // Adjunto FROM_CHAT: se valida contra el mensaje real del lead y se
+      // copian sus datos de media al adjunto (sin re-subir el archivo).
+      prisma.message.findUnique.mockResolvedValue({
+        id: 'msg-1',
+        leadId: 'lead-1',
+        mediaUrl: 'https://cdn.example.com/media/boceto.jpg',
+        mediaStorageKey: 'media/boceto.jpg',
+        mimeType: 'image/jpeg',
+        fileName: 'boceto.jpg',
+        mediaSizeBytes: 2048,
       });
 
       const result = await service.createRequest(SALES, {
@@ -276,9 +352,24 @@ describe('DesignBoardService', () => {
             country: DesignRequestCountry.FR,
             slaBusinessDays: 3,
             dueAt: new Date('2026-10-01T13:00:00.000Z'),
+            attachments: {
+              create: [
+                {
+                  kind: DesignAttachmentKind.FROM_CHAT,
+                  sourceMessageId: 'msg-1',
+                  mediaUrl: 'https://cdn.example.com/media/boceto.jpg',
+                  mediaStorageKey: 'media/boceto.jpg',
+                  mimeType: 'image/jpeg',
+                  fileName: 'boceto.jpg',
+                  sizeBytes: 2048,
+                  uploadedByUserId: 'sales-1',
+                },
+              ],
+            },
           }),
         }),
       );
+      expect(designRequestCategories.assertActiveCategoryIds).toHaveBeenCalledWith([]);
       expect(tx.designRequestStatusEvent.create).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({
@@ -299,6 +390,7 @@ describe('DesignBoardService', () => {
         id: 'req-1',
         columnId: 'col-new',
         attachments: [{ id: 'att-1' }],
+        categories: [],
       });
       expect(chatEvents.publish).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -308,10 +400,42 @@ describe('DesignBoardService', () => {
       );
     });
 
+    it('rejects a FROM_CHAT attachment whose message belongs to another lead, before writing anything', async () => {
+      prisma.lead.findUnique.mockResolvedValue({ id: 'lead-1', accountId: 'account-1' });
+      prisma.designBoard.findFirst.mockResolvedValue(board());
+      prisma.message.findUnique.mockResolvedValue({
+        id: 'msg-9',
+        leadId: 'lead-9',
+        mediaUrl: 'https://cdn.example.com/media/otro.jpg',
+      });
+
+      await expect(
+        service.createRequest(SALES, {
+          ...dto,
+          attachments: [{ kind: DesignAttachmentKind.FROM_CHAT, sourceMessageId: 'msg-9' }],
+        }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('rejects a FROM_CHAT attachment whose message has no media', async () => {
+      prisma.lead.findUnique.mockResolvedValue({ id: 'lead-1', accountId: 'account-1' });
+      prisma.designBoard.findFirst.mockResolvedValue(board());
+      prisma.message.findUnique.mockResolvedValue({ id: 'msg-1', leadId: 'lead-1', mediaUrl: null });
+
+      await expect(
+        service.createRequest(SALES, {
+          ...dto,
+          attachments: [{ kind: DesignAttachmentKind.FROM_CHAT, sourceMessageId: 'msg-1' }],
+        }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
     it('lets ADMIN create a request for any account', async () => {
       prisma.lead.findUnique.mockResolvedValue({ id: 'lead-9', accountId: 'account-9' });
       prisma.designBoard.findFirst.mockResolvedValue(board());
-      tx.designRequest.create.mockResolvedValue({ id: 'req-2' });
+      tx.designRequest.create.mockResolvedValue({ id: 'req-2', categories: [] });
 
       await service.createRequest(ADMIN, dto);
 
@@ -321,7 +445,7 @@ describe('DesignBoardService', () => {
     it('lets SALES_MANAGER create a request for its own account (regression: literal role check used to reject it even though the controller guard allows it via ROLE_INHERITANCE)', async () => {
       prisma.lead.findUnique.mockResolvedValue({ id: 'lead-1', accountId: 'account-1' });
       prisma.designBoard.findFirst.mockResolvedValue(board());
-      tx.designRequest.create.mockResolvedValue({ id: 'req-3' });
+      tx.designRequest.create.mockResolvedValue({ id: 'req-3', categories: [] });
 
       await service.createRequest(SALES_MANAGER, dto);
 
@@ -400,7 +524,11 @@ describe('DesignBoardService', () => {
 
       expect(prisma.designRequest.update).toHaveBeenCalledWith({
         where: { id: 'req-1' },
-        data: { title: 'Boceto corregido' },
+        data: {
+          title: 'Boceto corregido',
+          lastEditedAt: expect.any(Date) as Date,
+          lastEditedByUserId: 'sales-1',
+        },
       });
       expect(result).toEqual({ id: 'req-1', title: 'Boceto corregido' });
     });
@@ -413,7 +541,11 @@ describe('DesignBoardService', () => {
 
       expect(prisma.designRequest.update).toHaveBeenCalledWith({
         where: { id: 'req-1' },
-        data: { instructions: null },
+        data: {
+          instructions: null,
+          lastEditedAt: expect.any(Date) as Date,
+          lastEditedByUserId: 'admin-1',
+        },
       });
     });
 
@@ -427,7 +559,11 @@ describe('DesignBoardService', () => {
 
       expect(prisma.designRequest.update).toHaveBeenCalledWith({
         where: { id: 'req-1' },
-        data: { instructions: 'Repetición con producto de plazo extendido' },
+        data: {
+          instructions: 'Repetición con producto de plazo extendido',
+          lastEditedAt: expect.any(Date) as Date,
+          lastEditedByUserId: 'sales-1',
+        },
       });
       expect(businessDaysService.computeBusinessDueAt).not.toHaveBeenCalled();
     });
@@ -453,7 +589,11 @@ describe('DesignBoardService', () => {
 
       expect(prisma.designRequest.update).toHaveBeenCalledWith({
         where: { id: 'req-1' },
-        data: { title: 'Nuevo' },
+        data: {
+          title: 'Nuevo',
+          lastEditedAt: expect.any(Date) as Date,
+          lastEditedByUserId: 'sales-mgr-1',
+        },
       });
     });
 
@@ -465,7 +605,11 @@ describe('DesignBoardService', () => {
 
       expect(prisma.designRequest.update).toHaveBeenCalledWith({
         where: { id: 'req-1' },
-        data: { country: DesignRequestCountry.FR },
+        data: {
+          country: DesignRequestCountry.FR,
+          lastEditedAt: expect.any(Date) as Date,
+          lastEditedByUserId: 'sales-1',
+        },
       });
     });
 
@@ -477,7 +621,11 @@ describe('DesignBoardService', () => {
 
       expect(prisma.designRequest.update).toHaveBeenCalledWith({
         where: { id: 'req-1' },
-        data: { requestType: 'BOCETO' },
+        data: {
+          requestType: 'BOCETO',
+          lastEditedAt: expect.any(Date) as Date,
+          lastEditedByUserId: 'sales-1',
+        },
       });
       expect(businessDaysService.computeBusinessDueAt).not.toHaveBeenCalled();
     });
@@ -502,6 +650,8 @@ describe('DesignBoardService', () => {
           requestType: 'MOD',
           slaBusinessDays: 1,
           dueAt: new Date('2026-10-01T13:00:00.000Z'),
+          lastEditedAt: expect.any(Date) as Date,
+          lastEditedByUserId: 'sales-1',
         },
       });
     });
@@ -518,7 +668,7 @@ describe('DesignBoardService', () => {
       beforeEach(() => {
         prisma.lead.findUnique.mockResolvedValue({ id: 'lead-1', accountId: 'account-1' });
         prisma.designBoard.findFirst.mockResolvedValue(board());
-        tx.designRequest.create.mockResolvedValue({ id: 'req-sla', columnId: 'col-new', attachments: [] });
+        tx.designRequest.create.mockResolvedValue({ id: 'req-sla', columnId: 'col-new', attachments: [], categories: [] });
       });
 
       async function createAndGetSlaBusinessDays(
@@ -701,7 +851,7 @@ describe('DesignBoardService', () => {
   // ---------------------------------------------------------------
 
   describe('listRequests', () => {
-    it('scopes SALES to only their own requests within their account, their own columns (Nuevos/Modificacion/Terminado), excluding deleted/archivadas', async () => {
+    it('scopes SALES to only their own requests within their account, in every column (read-only for En revision/Aprobados), excluding deleted/archivadas', async () => {
       prisma.designRequest.findMany.mockResolvedValue([]);
 
       await service.listRequests(SALES, { month: 'all' });
@@ -711,8 +861,16 @@ describe('DesignBoardService', () => {
           where: {
             createdByUserId: 'sales-1',
             accountId: 'account-1',
+            // Todas las columnas: desde el 30/oct/2026 tambien "Aprobados" y
+            // desde el 16/nov/2026 tambien "En revision" (solo lectura).
             column: {
-              OR: [{ isInitial: true }, { isModification: true }, { isFinal: true }],
+              OR: [
+                { isInitial: true },
+                { isModification: true },
+                { isInReview: true },
+                { isFinal: true },
+                { isApproved: true },
+              ],
             },
             deletedAt: null,
             archivedAt: null,
@@ -731,8 +889,16 @@ describe('DesignBoardService', () => {
           where: {
             createdByUserId: 'sales-mgr-1',
             accountId: 'account-1',
+            // Todas las columnas: desde el 30/oct/2026 tambien "Aprobados" y
+            // desde el 16/nov/2026 tambien "En revision" (solo lectura).
             column: {
-              OR: [{ isInitial: true }, { isModification: true }, { isFinal: true }],
+              OR: [
+                { isInitial: true },
+                { isModification: true },
+                { isInReview: true },
+                { isFinal: true },
+                { isApproved: true },
+              ],
             },
             deletedAt: null,
             archivedAt: null,
@@ -922,6 +1088,7 @@ describe('DesignBoardService', () => {
           dueAt: new Date(Date.now() + 60 * 60 * 1000),
           completedAt: null,
           lead: null,
+          categories: [],
         };
       }
 
@@ -1058,17 +1225,62 @@ describe('DesignBoardService', () => {
 
   describe('getRequestDetail', () => {
     it('returns the request when visible, with the computed slaStatus attached', async () => {
-      const request = {
-        id: 'req-1',
-        dueAt: new Date(Date.now() + 60 * 60 * 1000),
-        completedAt: null,
-        comments: [],
-      };
+      const request = requestRow();
       prisma.designRequest.findFirst.mockResolvedValue(request);
 
       const result = await service.getRequestDetail(SALES, 'req-1');
 
-      expect(result).toEqual({ ...request, slaStatus: 'ON_TIME' });
+      // businessDaysUntilDue = 2 (mock por defecto): mas de 1 dia habil -> GREEN.
+      expect(result).toEqual({ ...request, ...DISPLAY_FIELDS, slaStatus: 'GREEN' });
+    });
+
+    // resolveDisplayName(): para SALES se muestra el nombre de su cuenta;
+    // para el resto de roles, su propio nombre.
+    it('resolves display names: the account name for SALES, the user name for the design side', async () => {
+      const request = requestRow({
+        comments: [{ id: 'c-1', authorUserId: 'designer-1', body: 'Listo' }],
+      });
+      prisma.designRequest.findFirst.mockResolvedValue(request);
+      prisma.user.findMany.mockResolvedValue([
+        { id: 'sales-1', email: 'sales@example.com', name: 'Ana', role: Role.SALES, account: { name: 'Fenix Madrid' } },
+        { id: 'designer-1', email: 'designer@example.com', name: 'Luis', role: Role.DESIGNER, account: null },
+      ]);
+
+      const result = await service.getRequestDetail(SALES, 'req-1');
+
+      expect(prisma.user.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: { in: ['sales-1', 'designer-1'] } } }),
+      );
+      expect(result.createdByUser).toEqual(
+        expect.objectContaining({ id: 'sales-1', name: 'Fenix Madrid' }),
+      );
+      expect(result.comments[0].author).toEqual(
+        expect.objectContaining({ id: 'designer-1', name: 'Luis' }),
+      );
+    });
+
+    // Pedido explicito del usuario, 16/nov/2026: SALES ve la tarjeta en
+    // "En revision" pero no puede abrir su detalle mientras este ahi.
+    it.each([
+      ['SALES', SALES],
+      ['SALES_MANAGER', SALES_MANAGER],
+    ])('forbids %s from opening the detail while the request is in review', async (_role, user) => {
+      prisma.designRequest.findFirst.mockResolvedValue(
+        requestRow({ column: COLUMNS[1], createdByUserId: user.userId }),
+      );
+
+      await expect(service.getRequestDetail(user, 'req-1')).rejects.toBeInstanceOf(
+        ForbiddenException,
+      );
+      expect(prisma.designRequestCommentView.upsert).not.toHaveBeenCalled();
+    });
+
+    it('lets the design side open the detail of a request in review', async () => {
+      prisma.designRequest.findFirst.mockResolvedValue(requestRow({ column: COLUMNS[1] }));
+
+      await expect(service.getRequestDetail(MANAGER, 'req-1')).resolves.toEqual(
+        expect.objectContaining({ id: 'req-1' }),
+      );
     });
 
     it('throws NotFound when the request is not visible for this user', async () => {
@@ -1083,12 +1295,7 @@ describe('DesignBoardService', () => {
     // boceto como "visto" por ESTE usuario (limpia su propio indicador de
     // comentario nuevo en la card -- ver listRequests()/hasNewComments).
     it('marks the request as viewed by this user (upserts DesignRequestCommentView)', async () => {
-      const request = {
-        id: 'req-1',
-        dueAt: new Date(Date.now() + 60 * 60 * 1000),
-        completedAt: null,
-        comments: [],
-      };
+      const request = requestRow();
       prisma.designRequest.findFirst.mockResolvedValue(request);
 
       await service.getRequestDetail(SALES, 'req-1');
@@ -1103,18 +1310,14 @@ describe('DesignBoardService', () => {
     });
 
     it('does not fail the detail fetch when marking as viewed throws', async () => {
-      const request = {
-        id: 'req-1',
-        dueAt: new Date(Date.now() + 60 * 60 * 1000),
-        completedAt: null,
-        comments: [],
-      };
+      const request = requestRow();
       prisma.designRequest.findFirst.mockResolvedValue(request);
       prisma.designRequestCommentView.upsert.mockRejectedValueOnce(new Error('db down'));
 
       const result = await service.getRequestDetail(SALES, 'req-1');
 
-      expect(result).toEqual({ ...request, slaStatus: 'ON_TIME' });
+      // businessDaysUntilDue = 2 (mock por defecto): mas de 1 dia habil -> GREEN.
+      expect(result).toEqual({ ...request, ...DISPLAY_FIELDS, slaStatus: 'GREEN' });
     });
   });
 
@@ -1194,6 +1397,7 @@ describe('DesignBoardService', () => {
         id: 'req-1',
         accountId: 'account-1',
         leadId: 'lead-1',
+        createdByUserId: 'sales-1',
         assignedUserId: 'designer-1',
         column: COLUMNS[1],
         board: board(),
@@ -1256,19 +1460,18 @@ describe('DesignBoardService', () => {
           data: expect.objectContaining({ columnId: 'col-done', completedAt: expect.any(Date) }),
         }),
       );
-      expect(prisma.appNotification.upsert).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: {
-            accountId_dedupeKey: {
-              accountId: 'account-1',
-              dedupeKey: 'design_request_ready:req-1',
-            },
-          },
-          create: expect.objectContaining({
-            type: AppNotificationType.DESIGN_REQUEST_READY,
-            leadId: 'lead-1',
-          }),
-        }),
+      // La alerta "Boceto terminado" la crea DesignRequestNotificationsListener
+      // a partir de este evento (ver su spec); aqui se verifica que se emite
+      // con los datos que el listener necesita.
+      expect(eventEmitter.emit).toHaveBeenCalledWith(
+        DESIGN_REQUEST_EVENTS.READY,
+        new DesignRequestReadyEvent(
+          'req-1',
+          'account-1',
+          'lead-1',
+          'sales-1',
+          expect.any(Date) as Date,
+        ),
       );
       expect(result).toEqual({ id: 'req-1', columnId: 'col-done' });
       expect(chatEvents.publish).toHaveBeenCalledWith(
@@ -1288,7 +1491,10 @@ describe('DesignBoardService', () => {
 
       await service.move(MANAGER, 'req-1', { direction: 'BACKWARD' });
 
-      expect(prisma.appNotification.upsert).not.toHaveBeenCalled();
+      expect(eventEmitter.emit).not.toHaveBeenCalledWith(
+        DESIGN_REQUEST_EVENTS.READY,
+        expect.anything(),
+      );
     });
   });
 
@@ -1444,14 +1650,15 @@ describe('DesignBoardService', () => {
       );
       expect(result).toEqual({ id: 'req-1', columnId: 'col-modification' });
 
-      expect(prisma.appNotification.create).toHaveBeenCalledWith(
-        expect.objectContaining({
-          data: expect.objectContaining({
-            accountId: 'account-1',
-            leadId: 'lead-1',
-            type: AppNotificationType.DESIGN_REQUEST_SENT_TO_MODIFICATION,
-          }),
-        }),
+      expect(eventEmitter.emit).toHaveBeenCalledWith(
+        DESIGN_REQUEST_EVENTS.SENT_TO_MODIFICATION,
+        new DesignRequestSentToModificationEvent(
+          'req-1',
+          'account-1',
+          'lead-1',
+          'designer-1',
+          expect.any(Date) as Date,
+        ),
       );
     });
 
@@ -1565,6 +1772,15 @@ describe('DesignBoardService', () => {
         id: 'c-1',
         attachments: [{ id: 'att-1' }],
       });
+      prisma.message.findUnique.mockResolvedValue({
+        id: 'msg-1',
+        leadId: 'lead-1',
+        mediaUrl: 'https://cdn.example.com/media/msg-1.pdf',
+        mediaStorageKey: 'media/msg-1.pdf',
+        mimeType: 'application/pdf',
+        fileName: 'msg-1.pdf',
+        mediaSizeBytes: 4096,
+      });
 
       const result = await service.addComment(SALES, 'req-1', {
         body: 'aquí va el archivo',
@@ -1578,11 +1794,16 @@ describe('DesignBoardService', () => {
           data: expect.objectContaining({
             attachments: {
               create: [
-                expect.objectContaining({
+                {
                   kind: DesignAttachmentKind.FROM_CHAT,
                   sourceMessageId: 'msg-1',
+                  mediaUrl: 'https://cdn.example.com/media/msg-1.pdf',
+                  mediaStorageKey: 'media/msg-1.pdf',
+                  mimeType: 'application/pdf',
+                  fileName: 'msg-1.pdf',
+                  sizeBytes: 4096,
                   uploadedByUserId: 'sales-1',
-                }),
+                },
               ],
             },
           }),
@@ -1599,6 +1820,15 @@ describe('DesignBoardService', () => {
       prisma.designRequestComment.create.mockResolvedValue({
         id: 'c-4',
         attachments: [{ id: 'att-2' }],
+      });
+      prisma.message.findUnique.mockResolvedValue({
+        id: 'msg-2',
+        leadId: 'lead-1',
+        mediaUrl: 'https://cdn.example.com/media/msg-2.pdf',
+        mediaStorageKey: 'media/msg-2.pdf',
+        mimeType: 'application/pdf',
+        fileName: 'msg-2.pdf',
+        mediaSizeBytes: 4096,
       });
 
       const result = await service.addComment(SALES, 'req-1', {
@@ -1653,21 +1883,24 @@ describe('DesignBoardService', () => {
       expect(prisma.designRequestComment.create).toHaveBeenCalledTimes(2);
     });
 
-    it('notifies "the other party" for every comment (ADR-004 Submódulo 6)', async () => {
+    it('emits COMMENTED with what the listener needs to notify "the other party" (ADR-004 Submódulo 6)', async () => {
       prisma.designRequest.findUnique.mockResolvedValue(reviewRequest());
       prisma.designRequestComment.create.mockResolvedValue({ id: 'c-3' });
 
       await service.addComment(SALES, 'req-1', { body: 'hola' });
 
-      expect(prisma.appNotification.create).toHaveBeenCalledWith(
-        expect.objectContaining({
-          data: expect.objectContaining({
-            accountId: 'account-1',
-            leadId: 'lead-1',
-            type: AppNotificationType.DESIGN_REQUEST_COMMENTED,
-            dedupeKey: 'design_request_commented:c-3',
-          }),
-        }),
+      expect(eventEmitter.emit).toHaveBeenCalledWith(
+        DESIGN_REQUEST_EVENTS.COMMENTED,
+        new DesignRequestCommentedEvent(
+          'req-1',
+          'c-3',
+          'account-1',
+          'lead-1',
+          'sales-1',
+          Role.SALES,
+          'sales-1',
+          'designer-1',
+        ),
       );
     });
   });
@@ -1913,26 +2146,18 @@ describe('DesignBoardService', () => {
 
   describe('slaStatus (semáforo de 3 colores)', () => {
     it('listRequests marks a request past its dueAt as RED, regardless of business days remaining', async () => {
-      const overdue = {
+      const overdue = requestRow({
         id: 'req-1',
         dueAt: new Date(Date.now() - 60 * 60 * 1000),
-        completedAt: null,
-      };
-      const dueSoon = {
-        id: 'req-2',
-        dueAt: new Date(Date.now() + 60 * 60 * 1000),
-        completedAt: null,
-      };
-      const dueLater = {
-        id: 'req-3',
-        dueAt: new Date(Date.now() + 60 * 60 * 1000),
-        completedAt: null,
-      };
-      const closed = {
+      });
+      const dueSoon = requestRow({ id: 'req-2' });
+      const dueLater = requestRow({ id: 'req-3' });
+      const closed = requestRow({
         id: 'req-4',
         dueAt: new Date(Date.now() - 60 * 60 * 1000),
         completedAt: new Date(),
-      };
+      });
+      const listed = { ...DISPLAY_FIELDS, hasNewComments: false };
       prisma.designRequest.findMany.mockResolvedValue([
         overdue,
         dueSoon,
@@ -1946,26 +2171,22 @@ describe('DesignBoardService', () => {
       const result = await service.listRequests(SALES, {});
 
       expect(result).toEqual([
-        { ...overdue, slaStatus: 'RED' },
-        { ...dueSoon, slaStatus: 'ORANGE' },
-        { ...dueLater, slaStatus: 'GREEN' },
-        { ...closed, slaStatus: 'CLOSED' },
+        { ...overdue, ...listed, slaStatus: 'RED' },
+        { ...dueSoon, ...listed, slaStatus: 'ORANGE' },
+        { ...dueLater, ...listed, slaStatus: 'GREEN' },
+        { ...closed, ...listed, slaStatus: 'CLOSED' },
       ]);
       expect(businessDaysService.loadHolidaySet).toHaveBeenCalled();
     });
 
     it('getRequestDetail attaches the computed slaStatus using days-until-due from BusinessDaysService', async () => {
-      const request = {
-        id: 'req-1',
-        dueAt: new Date(Date.now() + 60 * 60 * 1000),
-        completedAt: null,
-      };
+      const request = requestRow();
       prisma.designRequest.findFirst.mockResolvedValue(request);
       businessDaysService.businessDaysUntilDue.mockReturnValue(2);
 
       const result = await service.getRequestDetail(SALES, 'req-1');
 
-      expect(result).toEqual({ ...request, slaStatus: 'GREEN' });
+      expect(result).toEqual({ ...request, ...DISPLAY_FIELDS, slaStatus: 'GREEN' });
     });
 
     it('freezes the color at the pause moment (ADR-004 Submódulo 5): a paused request past its real dueAt stays GREEN', async () => {
@@ -1974,12 +2195,10 @@ describe('DesignBoardService', () => {
       // seguir mostrando lo que era en el instante de la pausa (GREEN),
       // no RED.
       const pausedAt = new Date(Date.now() - 60 * 60 * 1000);
-      const request = {
-        id: 'req-1',
+      const request = requestRow({
         dueAt: new Date(Date.now() - 30 * 60 * 1000), // ya venció "ahora"
-        completedAt: null,
         pausedAt,
-      };
+      });
       prisma.designRequest.findFirst.mockResolvedValue(request);
       businessDaysService.businessDaysUntilDue.mockReturnValue(3);
 

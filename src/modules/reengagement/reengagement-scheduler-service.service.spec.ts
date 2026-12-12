@@ -1,5 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { ReengagementSchedulerService } from './reengagement-scheduler-service.service';
+import { createMock } from 'src/common/testing/create-mock';
 
 describe('ReengagementSchedulerService', () => {
   let service: ReengagementSchedulerService;
@@ -7,7 +8,9 @@ describe('ReengagementSchedulerService', () => {
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [ReengagementSchedulerService],
-    }).compile();
+    })
+      .useMocker(createMock)
+      .compile();
 
     service = module.get<ReengagementSchedulerService>(
       ReengagementSchedulerService,

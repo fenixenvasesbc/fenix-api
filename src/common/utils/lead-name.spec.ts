@@ -2,6 +2,7 @@ import { normalizeLeadName, resolveLeadDisplayName } from './lead-name';
 
 describe('lead name resolver', () => {
   const baseLead = {
+    manualName: null,
     ycloudNickname: null,
     whatsappContactName: null,
     whatsappProfileName: null,
@@ -9,7 +10,33 @@ describe('lead name resolver', () => {
     phoneE164: '+34600000000',
   };
 
-  it('prioritizes the WhatsApp agenda name', () => {
+  it('prioritizes the name set manually by a sales user over every automatic source', () => {
+    expect(
+      resolveLeadDisplayName({
+        ...baseLead,
+        manualName: '  Nombre manual  ',
+        whatsappContactName: 'Nombre agenda',
+        ycloudNickname: 'Nickname YCloud',
+        whatsappProfileName: 'Perfil WhatsApp',
+        name: 'Nombre historico',
+      }),
+    ).toEqual({
+      displayName: 'Nombre manual',
+      displayNameSource: 'MANUAL',
+    });
+  });
+
+  it('ignores a blank manual name and falls back to the automatic sources', () => {
+    expect(
+      resolveLeadDisplayName({
+        ...baseLead,
+        manualName: '   ',
+        whatsappContactName: 'Nombre agenda',
+      }).displayNameSource,
+    ).toBe('WHATSAPP_CONTACT');
+  });
+
+  it('prioritizes the WhatsApp agenda name among the automatic sources', () => {
     expect(
       resolveLeadDisplayName({
         ...baseLead,

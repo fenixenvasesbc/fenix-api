@@ -1,5 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { YcloudService } from './ycloud.service';
+import { createMock } from 'src/common/testing/create-mock';
 
 describe('YcloudService', () => {
   let service: YcloudService;
@@ -7,7 +8,9 @@ describe('YcloudService', () => {
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [YcloudService],
-    }).compile();
+    })
+      .useMocker(createMock)
+      .compile();
 
     service = module.get<YcloudService>(YcloudService);
   });

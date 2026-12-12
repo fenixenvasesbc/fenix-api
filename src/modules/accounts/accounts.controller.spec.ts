@@ -1,5 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { AccountsController } from './accounts.controller';
+import { createMock } from 'src/common/testing/create-mock';
 
 describe('AccountsController', () => {
   let controller: AccountsController;
@@ -7,7 +8,9 @@ describe('AccountsController', () => {
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
       controllers: [AccountsController],
-    }).compile();
+    })
+      .useMocker(createMock)
+      .compile();
 
     controller = module.get<AccountsController>(AccountsController);
   });
