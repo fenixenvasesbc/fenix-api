@@ -181,7 +181,7 @@ Ver doc 17 para el detalle funcional completo (columnas, SLA, roles, reportes).
 | Método | Endpoint | Roles | Uso |
 |---|---|---|---|
 | `POST` | `/design-board/requests` | `ADMIN`, `SALES` | Crear solicitud de boceto desde el chat de un lead. Acepta `categoryIds?: string[]` (una o varias categorías, ver doc 17). |
-| `GET` | `/design-board/requests` | Todos los roles del módulo | Listar solicitudes (visibilidad por rol). Filtros opcionales para `DESIGNER_MANAGER`/`ADMIN`: `assignedUserId`, `createdByUserId`, `unassignedOnly=true` (solo sin diseñador asignado; prevalece sobre `assignedUserId` si llegan los dos). |
+| `GET` | `/design-board/requests` | Todos los roles del módulo | Listar solicitudes (visibilidad por rol). Filtros opcionales para `DESIGNER_MANAGER`/`ADMIN`: `assignedUserId`, `createdByUserId`, `unassignedOnly=true` (solo sin diseñador asignado; prevalece sobre `assignedUserId` si llegan los dos). Para todos: `title`, `month` (`YYYY-MM` o `all`; mes en curso por defecto) y `approvedAllMonths=true` (la columna "Aprobados" muestra todos los aprobados sin archivar de cualquier mes; ver doc 17). |
 | `GET` | `/design-board/requests/:id` | Todos los roles del módulo | Detalle de una solicitud. |
 | `GET` | `/design-board/requests/search/quick` | Todos los roles del módulo | Buscador global de bocetos. |
 | `GET` | `/design-board/requests/archive/search` | `ADMIN`, `DESIGNER_MANAGER` | Buscar en archivados. |

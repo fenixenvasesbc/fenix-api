@@ -1065,6 +1065,111 @@ describe('DesignBoardService', () => {
         });
       });
 
+      describe('approvedAllMonths (Aprobados de todos los meses)', () => {
+        it('keeps the month on every column except Aprobados', async () => {
+          prisma.designRequest.findMany.mockResolvedValue([]);
+
+          await service.listRequests(MANAGER, { month: '2026-10', approvedAllMonths: true });
+
+          const call = prisma.designRequest.findMany.mock.calls[0][0];
+          expect(call.where.createdAt).toBeUndefined();
+          expect(call.where.AND).toEqual([
+            {
+              OR: [
+                {
+                  createdAt: {
+                    gte: new Date(Date.UTC(2026, 9, 1)),
+                    lt: new Date(Date.UTC(2026, 10, 1)),
+                  },
+                },
+                { column: { isApproved: true } },
+              ],
+            },
+          ]);
+        });
+
+        it('still excludes archived and deleted requests', async () => {
+          prisma.designRequest.findMany.mockResolvedValue([]);
+
+          await service.listRequests(MANAGER, { month: '2026-10', approvedAllMonths: true });
+
+          const call = prisma.designRequest.findMany.mock.calls[0][0];
+          expect(call.where.archivedAt).toBeNull();
+          expect(call.where.deletedAt).toBeNull();
+        });
+
+        it('uses the current month for the other columns when no month is given', async () => {
+          prisma.designRequest.findMany.mockResolvedValue([]);
+
+          await service.listRequests(MANAGER, { approvedAllMonths: true });
+
+          const call = prisma.designRequest.findMany.mock.calls[0][0];
+          const [monthBranch, approvedBranch] = (
+            call.where.AND as Array<{ OR: Array<Record<string, unknown>> }>
+          )[0].OR;
+          const now = new Date();
+          expect(monthBranch).toEqual({
+            createdAt: {
+              gte: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)),
+              lt: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)),
+            },
+          });
+          expect(approvedBranch).toEqual({ column: { isApproved: true } });
+        });
+
+        it('keeps the SALES visibility scope (own requests and allowed columns)', async () => {
+          prisma.designRequest.findMany.mockResolvedValue([]);
+
+          await service.listRequests(SALES, { month: '2026-09', approvedAllMonths: true });
+
+          const call = prisma.designRequest.findMany.mock.calls[0][0];
+          expect(call.where.createdByUserId).toBe('sales-1');
+          expect(call.where.column).toEqual({
+            OR: [
+              { isInitial: true },
+              { isModification: true },
+              { isInReview: true },
+              { isFinal: true },
+              { isApproved: true },
+            ],
+          });
+          expect(call.where.AND).toHaveLength(1);
+        });
+
+        it('keeps DESIGNER away from Aprobados even with the flag', async () => {
+          prisma.designRequest.findMany.mockResolvedValue([]);
+
+          await service.listRequests(DESIGNER, { month: '2026-09', approvedAllMonths: true });
+
+          const call = prisma.designRequest.findMany.mock.calls[0][0];
+          expect(call.where.column).toEqual({ isApproved: false });
+          expect(call.where.assignedUserId).toBe('designer-1');
+        });
+
+        it('has no effect with month "all" (nothing to widen)', async () => {
+          prisma.designRequest.findMany.mockResolvedValue([]);
+
+          await service.listRequests(MANAGER, { month: 'all', approvedAllMonths: true });
+
+          const call = prisma.designRequest.findMany.mock.calls[0][0];
+          expect(call.where.createdAt).toBeUndefined();
+          expect(call.where.AND).toBeUndefined();
+        });
+
+        it('without the flag Aprobados stays limited to the month (previous behaviour)', async () => {
+          prisma.designRequest.findMany.mockResolvedValue([]);
+
+          await service.listRequests(MANAGER, { month: '2026-10' });
+
+          const call = prisma.designRequest.findMany.mock.calls[0][0];
+          expect(call.where.AND).toBeUndefined();
+          expect(call.where.createdAt).toEqual({
+            gte: new Date(Date.UTC(2026, 9, 1)),
+            lt: new Date(Date.UTC(2026, 10, 1)),
+          });
+        });
+      });
+
       it('applies the same filter for SALES too, on top of their own visibility scope', async () => {
         prisma.designRequest.findMany.mockResolvedValue([]);
 

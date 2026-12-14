@@ -930,7 +930,22 @@ export class DesignBoardService {
     // independiente y se aplica siempre, salvo que se pida "all".
     if (query.month !== 'all') {
       const { start, end } = this.monthRange(query.month);
-      where.createdAt = { gte: start, lt: end };
+      if (query.approvedAllMonths) {
+        // Pedido del usuario, 14/dic/2026: "Aprobados" muestra todos los
+        // aprobados sin archivar de cualquier mes; el mes solo acota las
+        // demas columnas. Va en AND para no pisar el `column` de
+        // visibilityWhere() (SALES/DESIGNER) ni otros filtros.
+        where.AND = [
+          {
+            OR: [
+              { createdAt: { gte: start, lt: end } },
+              { column: { isApproved: true } },
+            ],
+          },
+        ];
+      } else {
+        where.createdAt = { gte: start, lt: end };
+      }
     }
 
     // ADR-004 Submódulo 9: la columna "Terminado" (isFinal) filtra por

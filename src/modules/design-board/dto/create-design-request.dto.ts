@@ -1,4 +1,4 @@
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   IsArray,
@@ -173,6 +173,16 @@ export class ListDesignRequestsQueryDto {
   @IsOptional()
   @Matches(/^(\d{4}-(0[1-9]|1[0-2])|all)$/)
   month?: string;
+
+  // Pedido del usuario, 14/dic/2026: con true, la columna "Aprobados"
+  // (isApproved) no se acota al filtro `month`: muestra TODOS los
+  // aprobados sin archivar, de cualquier mes. El resto de columnas sigue
+  // filtrado por mes. Solo se activa con el texto "true" (ni "false" ni
+  // otros valores), para que "false" no se convierta en true.
+  @IsOptional()
+  @Transform(({ value }) => value === true || value === 'true')
+  @IsBoolean()
+  approvedAllMonths?: boolean;
 }
 
 // Pedido explicito del usuario, 28/oct/2026: al aprobar desde el

@@ -107,6 +107,20 @@ Una solicitud puede quedar aprobada solo en algunas categorías (por ejemplo, el
 
 Para `SALES`, el buscador global no devuelve solicitudes en "En revisión".
 
+### Filtro de mes del tablero y columna "Aprobados"
+
+El tablero filtra por mes de creación (`month=YYYY-MM`, mes en curso por defecto; `month=all` para todo el histórico).
+
+| `approvedAllMonths` | "Aprobados" | Resto de columnas |
+|---|---|---|
+| `true` | Todos los aprobados **sin archivar**, de cualquier mes | Mes seleccionado |
+| omitido o `false` | Mes seleccionado | Mes seleccionado |
+
+- La SPA lo envía en `true` por defecto: check "Todos los meses (sin archivar)" en la cabecera de "Aprobados". Al desmarcarlo, la columna se acota al mes del tablero.
+- Con `month=all` el check no tiene efecto (todo el tablero ya muestra todos los meses).
+- Se siguen aplicando la visibilidad por rol y los demás filtros (título, diseñador, comercial). Para `SALES`, sus propios aprobados; `DESIGNER` sigue sin ver la columna.
+- Al archivar una tarjeta deja de aparecer, como hasta ahora.
+
 ## Navegación entre chat y boceto
 
 - `GET /design-board/requests/by-lead/:leadId/latest` → `{ id | null }`: último boceto visible del lead (excluye "En revisión" para `SALES`). Botón "Último boceto" en el chat, que abre el detalle en otra pestaña (`?requestId=`).
@@ -181,6 +195,12 @@ Pestañas de la SPA:
 | `DESIGN_REQUEST_APPROVED` | Aprobada | Diseñador asignado y todos los `DESIGNER_MANAGER` activos |
 | `DESIGN_REQUEST_IN_REVIEW` | Entra a "En revisión" | Todos los `DESIGNER_MANAGER` activos |
 | `DESIGN_REQUEST_UPDATED` | Se editan título, instrucciones, país, tipo o categorías | Diseñador asignado (si existe y no es quien edita); el mensaje lista los campos cambiados |
+
+## Nombres de archivo con tildes y Ñ
+
+Multer lee el nombre de los archivos subidos como Latin-1 y los navegadores lo envían en UTF-8: "navideña.png" se guardaba como "navideÃ±a.png". Desde el 14/dic/2026 todos los endpoints de subida usan `Utf8FileInterceptor` (`src/common/uploads/uploaded-file-name.ts`), que corrige el nombre antes de guardarlo. Afectaba a adjuntos de bocetos y comentarios, archivos enviados por chat, documentos del asistente, clichés y plantillas. Los archivos que llegan desde WhatsApp nunca tuvieron el problema.
+
+Los nombres guardados antes del arreglo (`DesignRequestAttachment.fileName`, `MediaUpload.originalName`, `Message.fileName`) se siguen viendo mal hasta corregirlos en la base de datos.
 
 ## Pendientes conocidos
 
