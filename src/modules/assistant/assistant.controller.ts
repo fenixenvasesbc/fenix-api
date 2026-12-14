@@ -13,7 +13,7 @@ import {
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
-import { FileInterceptor } from '@nestjs/platform-express';
+import { Utf8FileInterceptor } from 'src/common/uploads/uploaded-file-name';
 import { memoryStorage } from 'multer';
 import { Role } from '@prisma/client';
 import { Roles } from '../auth/decorators/roles.decorator';
@@ -215,7 +215,7 @@ export class AssistantController {
   @Roles(Role.ADMIN, Role.SALES_MANAGER)
   @Post('knowledge/imports')
   @UseInterceptors(
-    FileInterceptor('file', {
+    Utf8FileInterceptor('file', {
       storage: memoryStorage(),
       limits: {
         fileSize:

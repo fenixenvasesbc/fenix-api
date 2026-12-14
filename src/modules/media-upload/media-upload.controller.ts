@@ -8,7 +8,7 @@ import {
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
-import { FileInterceptor } from '@nestjs/platform-express';
+import { Utf8FileInterceptor } from 'src/common/uploads/uploaded-file-name';
 import { Role } from '@prisma/client';
 import { memoryStorage } from 'multer';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -53,7 +53,7 @@ export class MediaUploadController {
   @Roles(Role.ADMIN, Role.SALES, Role.DESIGNER, Role.DESIGNER_MANAGER)
   @Post('upload')
   @UseInterceptors(
-    FileInterceptor('file', {
+    Utf8FileInterceptor('file', {
       storage: memoryStorage(),
       limits: {
         fileSize: YCLOUD_MEDIA_MAX_FILE_BYTES,
@@ -79,7 +79,7 @@ export class MediaUploadController {
   @Roles(Role.ADMIN, Role.SALES, Role.DESIGNER, Role.DESIGNER_MANAGER)
   @Post('upload-internal')
   @UseInterceptors(
-    FileInterceptor('file', {
+    Utf8FileInterceptor('file', {
       storage: memoryStorage(),
       limits: {
         fileSize: DESIGN_BOARD_MEDIA_MAX_FILE_BYTES,

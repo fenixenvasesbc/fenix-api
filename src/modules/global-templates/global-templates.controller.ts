@@ -13,7 +13,7 @@ import {
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
-import { FileInterceptor } from '@nestjs/platform-express';
+import { Utf8FileInterceptor } from 'src/common/uploads/uploaded-file-name';
 import { Role } from '@prisma/client';
 import { memoryStorage } from 'multer';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -63,7 +63,7 @@ export class GlobalTemplatesController {
   // plantilla; es solo el paso de subida de imagen.
   @Post('upload-image')
   @UseInterceptors(
-    FileInterceptor('file', {
+    Utf8FileInterceptor('file', {
       storage: memoryStorage(),
       limits: { fileSize: TEMPLATE_IMAGE_MAX_BYTES },
     }),

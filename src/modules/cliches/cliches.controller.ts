@@ -13,7 +13,7 @@ import {
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
-import { FileInterceptor } from '@nestjs/platform-express';
+import { Utf8FileInterceptor } from 'src/common/uploads/uploaded-file-name';
 import { Role } from '@prisma/client';
 import { memoryStorage } from 'multer';
 import { Roles } from '../auth/decorators/roles.decorator';
@@ -44,7 +44,7 @@ export class ClichesController {
 
   @Post('production-plan')
   @UseInterceptors(
-    FileInterceptor('file', {
+    Utf8FileInterceptor('file', {
       storage: memoryStorage(),
       limits: { fileSize: 10 * 1024 * 1024 },
     }),
