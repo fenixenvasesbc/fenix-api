@@ -199,7 +199,7 @@ Ver doc 17 para el detalle funcional completo (columnas, SLA, roles, reportes).
 | `DELETE` | `/design-board/requests/:id/attachments/:attachmentId` | Todos los roles del módulo | Borrar adjunto. |
 | `PATCH` | `/design-board/requests/:id/attachments/:attachmentId/approved-version` | `ADMIN`, `SALES` | Marcar el adjunto como versión aprobada (requisito para aprobar). |
 | `POST` | `/design-board/requests/:id/attachments/:attachmentId/forward` | `ADMIN`, `SALES` (dueña) | Reenviar el adjunto al lead por WhatsApp; si la tarjeta sigue en "Terminado", aplica la label personalizada `BOCETO_ENVIADO`. |
-| `GET` | `/design-board/reports/summary` | `ADMIN`, `DESIGNER_MANAGER`, `SALES_MANAGER` | Reportes mensuales (terminados/aprobados/tasa/por país/por comercial); `byDesigner` se omite para `SALES_MANAGER`. |
+| `GET` | `/design-board/reports/summary` | `ADMIN`, `DESIGNER_MANAGER`, `SALES_MANAGER` | Reportes mensuales (terminados/aprobados/tasa/por país/por comercial); `byDesigner` se omite para `SALES_MANAGER`. Filtros: `createdByUserId`, `categoryId`, `country`, `dateFrom`/`dateTo`, `mode`. |
 | `GET` | `/design-board/reports/my-approval-rate` | `SALES` | Tasa de aprobación personal del comercial. |
 | `GET` | `/design-board/reports/weekly` | `ADMIN`, `DESIGNER_MANAGER`, `SALES_MANAGER` | Informe semanal de aprobaciones por categoría. |
 | `GET` | `/design-board/events` | Todos los roles del módulo | Canal SSE de tiempo real. |

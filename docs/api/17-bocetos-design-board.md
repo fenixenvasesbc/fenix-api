@@ -149,7 +149,9 @@ Cuentan el histórico completo, incluidas las tarjetas archivadas.
 
 ### `GET /design-board/reports/summary` (`ADMIN`, `DESIGNER_MANAGER`, `SALES_MANAGER`)
 
-Parámetros: `dateFrom`, `dateTo`, `createdByUserId`, `categoryId`, `mode`.
+Parámetros: `dateFrom`, `dateTo`, `createdByUserId`, `categoryId`, `country`, `mode`.
+
+- `createdByUserId`, `categoryId` y `country` (`ES`, `FR`, `IT`, `DE`, `CH`) se combinan y acotan todo el reporte: totales, desgloses y diseñadores. Ejemplo: `country=FR` muestra en `byCategory` las categorías de Francia.
 
 - `mode: "range"`: un único periodo `[dateFrom, dateTo]`. Es lo que usa la SPA: un mes navegable con flechas (sin pasar del mes actual) y un sub-rango opcional dentro del mes.
 - Sin `mode` (o `"months"`): los últimos 3 meses por separado.
@@ -159,7 +161,7 @@ Parámetros: `dateFrom`, `dateTo`, `createdByUserId`, `categoryId`, `mode`.
   - `byDesigner`, con el detalle de títulos.
 - `byCategory` cuenta como aprobada solo la categoría aceptada dentro de una solicitud aprobada. Una solicitud puede sumar en varias categorías.
 - `byDesigner` solo cuenta `BOCETO` y `REPET_BOCETO`: las modificaciones no son trabajo nuevo.
-- Para `SALES_MANAGER`, `byDesigner` y `byCategory` vienen vacíos y se ignora `categoryId`.
+- Para `SALES_MANAGER`, `byDesigner` y `byCategory` vienen vacíos y se ignora `categoryId`; `country` sí se aplica.
 
 ### `GET /design-board/reports/weekly` (`ADMIN`, `DESIGNER_MANAGER`, `SALES_MANAGER`)
 

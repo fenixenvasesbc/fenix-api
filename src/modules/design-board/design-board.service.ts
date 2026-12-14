@@ -2617,6 +2617,7 @@ export class DesignBoardService {
       dateTo?: string;
       createdByUserId?: string;
       categoryId?: string;
+      country?: DesignRequestCountry;
       mode?: 'months' | 'range';
     },
   ) {
@@ -2647,6 +2648,9 @@ export class DesignBoardService {
     const filters = {
       createdByUserId: query.createdByUserId || undefined,
       categoryId: includeByCategory ? query.categoryId || undefined : undefined,
+      // Filtro por pais (14/dic/2026): permite ver, p.ej., las categorias
+      // de un pais concreto. SALES_MANAGER tambien lo usa (ve "Por pais").
+      country: query.country || undefined,
     };
 
     // Pedido explicito del usuario, 20/nov/2026: modo "range" -- en vez
@@ -2739,7 +2743,7 @@ export class DesignBoardService {
     monthKey: string,
     includeByDesigner = true,
     includeByCategory = true,
-    filters: { createdByUserId?: string; categoryId?: string } = {},
+    filters: { createdByUserId?: string; categoryId?: string; country?: DesignRequestCountry } = {},
   ) {
     const { start, end } = this.monthRange(monthKey);
     return this.reportPeriodBreakdown(
@@ -2766,7 +2770,7 @@ export class DesignBoardService {
     monthKey: string | null,
     includeByDesigner = true,
     includeByCategory = true,
-    filters: { createdByUserId?: string; categoryId?: string } = {},
+    filters: { createdByUserId?: string; categoryId?: string; country?: DesignRequestCountry } = {},
   ) {
     const baseWhere: Record<string, unknown> = {};
     if (filters.createdByUserId) {
@@ -2774,6 +2778,9 @@ export class DesignBoardService {
     }
     if (filters.categoryId) {
       baseWhere.categories = { some: { categoryId: filters.categoryId } };
+    }
+    if (filters.country) {
+      baseWhere.country = filters.country;
     }
 
     const completedInRange = {

@@ -320,6 +320,11 @@ export class DesignBoardReportsQueryDto {
   @IsString()
   categoryId?: string;
 
+  // Filtro por pais (14/dic/2026): acota todo el reporte a un pais.
+  @IsOptional()
+  @IsEnum(DesignRequestCountry)
+  country?: DesignRequestCountry;
+
   // "months" (default): los ultimos 3 meses calendario. "range": un
   // unico periodo libre definido por dateFrom/dateTo (ambos requeridos
   // en ese caso).

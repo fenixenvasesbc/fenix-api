@@ -2831,6 +2831,70 @@ describe('DesignBoardService', () => {
         expect(where.categories).toBeUndefined();
       });
 
+      describe('filtro por pais (country)', () => {
+        beforeEach(() => {
+          prisma.designRequest.count.mockResolvedValue(0);
+          prisma.designRequest.groupBy.mockResolvedValue([]);
+          prisma.designRequest.findMany.mockResolvedValue([]);
+          prisma.designRequestCategoryAssignment.groupBy.mockResolvedValue([]);
+        });
+
+        it('scopes totals, desgloses, diseñadores y categorias al pais pedido', async () => {
+          await service.getReportsSummary(MANAGER, {
+            mode: 'range',
+            dateFrom: '2026-03-01',
+            dateTo: '2026-03-31',
+            country: 'FR' as any,
+          });
+
+          const countWheres = prisma.designRequest.count.mock.calls.map(([a]: any[]) => a.where);
+          expect(countWheres).toHaveLength(2);
+          countWheres.forEach((where: any) => expect(where.country).toBe('FR'));
+
+          const groupByWheres = prisma.designRequest.groupBy.mock.calls.map(([a]: any[]) => a.where);
+          expect(groupByWheres).toHaveLength(4);
+          groupByWheres.forEach((where: any) => expect(where.country).toBe('FR'));
+
+          const [[designerArgs]] = prisma.designRequest.findMany.mock.calls;
+          expect(designerArgs.where.country).toBe('FR');
+
+          const categoryCalls = (prisma.designRequestCategoryAssignment.groupBy as jest.Mock).mock.calls;
+          expect(categoryCalls).toHaveLength(2);
+          categoryCalls.forEach(([args]: any[]) => expect(args.where.designRequest.country).toBe('FR'));
+        });
+
+        it('combina pais y categoria (las categorias de un pais concreto)', async () => {
+          await service.getReportsSummary(MANAGER, {
+            dateTo: '2026-03-10',
+            country: 'IT' as any,
+            categoryId: 'cat-1',
+          });
+
+          const [{ where }] = prisma.designRequest.count.mock.calls[0];
+          expect(where.country).toBe('IT');
+          expect(where.categories).toEqual({ some: { categoryId: 'cat-1' } });
+        });
+
+        it('SALES_MANAGER tambien puede filtrar por pais', async () => {
+          await service.getReportsSummary(SALES_MANAGER, {
+            dateTo: '2026-03-10',
+            country: 'ES' as any,
+          });
+
+          const [{ where }] = prisma.designRequest.count.mock.calls[0];
+          expect(where.country).toBe('ES');
+        });
+
+        it('sin country (o vacio) no filtra por pais', async () => {
+          await service.getReportsSummary(MANAGER, { dateTo: '2026-03-10' });
+          await service.getReportsSummary(MANAGER, { dateTo: '2026-03-10', country: '' as any });
+
+          prisma.designRequest.count.mock.calls.forEach(([{ where }]: any[]) =>
+            expect(where).not.toHaveProperty('country'),
+          );
+        });
+      });
+
       // Pedido explicito del usuario, 21/nov/2026: "Por categoria" debe
       // distinguir, DENTRO de una misma solicitud aprobada, cuales
       // categorias aprobo el cliente y cuales no (antes todas sumaban
