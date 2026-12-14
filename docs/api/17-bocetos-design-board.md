@@ -200,7 +200,7 @@ Pestañas de la SPA:
 
 Multer lee el nombre de los archivos subidos como Latin-1 y los navegadores lo envían en UTF-8: "navideña.png" se guardaba como "navideÃ±a.png". Desde el 14/dic/2026 todos los endpoints de subida usan `Utf8FileInterceptor` (`src/common/uploads/uploaded-file-name.ts`), que corrige el nombre antes de guardarlo. Afectaba a adjuntos de bocetos y comentarios, archivos enviados por chat, documentos del asistente, clichés y plantillas. Los archivos que llegan desde WhatsApp nunca tuvieron el problema.
 
-Los nombres guardados antes del arreglo (`DesignRequestAttachment.fileName`, `MediaUpload.originalName`, `Message.fileName`) se siguen viendo mal hasta corregirlos en la base de datos.
+Los 20 nombres guardados antes del arreglo (`DesignRequestAttachment.fileName`, `MediaUpload.originalName`, `Message.fileName`) se corrigieron en la base de datos el 14/dic/2026 con `convert_from(convert_to(col, 'LATIN1'), 'UTF8')`.
 
 ## Pendientes conocidos
 
