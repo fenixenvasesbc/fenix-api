@@ -80,6 +80,12 @@ export class MetaAdsSyncService {
   // quedamos en un tamaño de lote conservador para no toparnos con límites
   // de longitud de URL si el catálogo crece mucho.
   private readonly STATUS_BATCH_SIZE = 50;
+  // Pedido del usuario, 15/dic/2026: al entrar en Campañas / ROI se pide una
+  // sincronizacion. Para no llamar a Meta en cada visita, solo si la ultima
+  // (cron, manual o de otra visita) tiene mas de este tiempo.
+  static readonly REFRESH_MIN_INTERVAL_MS = 10 * 60 * 1000;
+  // Si varias personas entran a la vez, comparten la misma corrida.
+  private refreshInFlight: Promise<CronRunStats> | null = null;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -100,6 +106,33 @@ export class MetaAdsSyncService {
     const stats: CronRunStats = {};
     await this.execute(stats);
     return stats;
+  }
+
+  /**
+   * Sincroniza al entrar en el panel de ROI, salvo que la ultima
+   * sincronizacion sea reciente (REFRESH_MIN_INTERVAL_MS). `refreshed` dice
+   * si se llamo a Meta, para que la SPA recargue el reporte.
+   */
+  async refreshIfStale(): Promise<{ refreshed: boolean; lastSyncedAt: Date | null; error: string | null }> {
+    if (!this.refreshInFlight) {
+      const last = await this.readLastSync();
+      if (last.lastSyncedAt && Date.now() - last.lastSyncedAt.getTime() < MetaAdsSyncService.REFRESH_MIN_INTERVAL_MS) {
+        return { refreshed: false, ...last };
+      }
+      this.refreshInFlight = this.runNow().finally(() => {
+        this.refreshInFlight = null;
+      });
+    }
+    await this.refreshInFlight;
+    return { refreshed: true, ...(await this.readLastSync()) };
+  }
+
+  private async readLastSync() {
+    const row = await this.prisma.metaAdsSettings.findUnique({
+      where: { id: 'default' },
+      select: { lastSyncedAt: true, lastSyncError: true },
+    });
+    return { lastSyncedAt: row?.lastSyncedAt ?? null, error: row?.lastSyncError ?? null };
   }
 
   private async execute(stats: CronRunStats): Promise<void> {

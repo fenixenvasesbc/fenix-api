@@ -205,6 +205,16 @@ export class AcquisitionController {
     return this.metaSettings.updateSettings(body, req.user.userId);
   }
 
+  /**
+   * 15/dic/2026: la SPA lo llama al abrir Campañas / ROI. Sincroniza con Meta
+   * solo si la ultima sincronizacion tiene mas de 10 minutos.
+   */
+  @Roles(Role.ADMIN, Role.MARKETING)
+  @Post('meta/refresh')
+  refreshMeta() {
+    return this.metaSync.refreshIfStale();
+  }
+
   /** Disparo manual ("Sincronizar ahora"), ademas del cron diario. */
   @Roles(Role.SUPPORT)
   @Post('meta/sync')

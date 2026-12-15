@@ -37,6 +37,14 @@ describe('AcquisitionController: permisos del rol MARKETING', () => {
     },
   );
 
+  // 15/dic/2026: sincronizacion con Meta al entrar en el panel.
+  it('MARKETING y ADMIN pueden pedir la sincronizacion al entrar (refreshMeta); SALES no', () => {
+    expect(canActivate('refreshMeta', Role.MARKETING)).toBe(true);
+    expect(canActivate('refreshMeta', Role.ADMIN)).toBe(true);
+    expect(canActivate('refreshMeta', Role.SUPPORT)).toBe(true);
+    expect(() => canActivate('refreshMeta', Role.SALES)).toThrow(ForbiddenException);
+  });
+
   it('SALES sigue sin poder leer el reporte', () => {
     expect(() => canActivate('report', Role.SALES)).toThrow(ForbiddenException);
   });
