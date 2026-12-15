@@ -243,3 +243,52 @@ describe('MetaAdsSyncService: estado de las campañas', () => {
     expect(prisma.metaCampaignMapping.update).not.toHaveBeenCalled();
   });
 });
+
+// 15/dic/2026: listado de campañas de la cuenta para asociarlas desde la UI.
+describe('MetaAdsSyncService.listAccountCampaigns', () => {
+  it('lista las campañas (paginadas, ordenadas por nombre) con la familia a la que estan asociadas', async () => {
+    const prisma: any = {
+      metaCampaignMapping: {
+        findMany: jest.fn().mockResolvedValue([{ metaCampaignId: 'c-2', family: { name: 'LANDING VASOS' } }]),
+      },
+    };
+    const settings = { getDecryptedCredentials: jest.fn().mockResolvedValue({ adAccountId: 'act_9', accessToken: 't' }) };
+    const http = {
+      get: jest.fn((url: string) => {
+        if (url.endsWith('/act_9/campaigns')) {
+          return of({
+            data: {
+              data: [{ id: 'c-2', name: 'Vasos_3€', effective_status: 'ACTIVE' }],
+              paging: { next: 'https://graph/p2' },
+            },
+          });
+        }
+        return of({ data: { data: [{ id: 'c-1', name: 'CE_3€', effective_status: 'PAUSED' }] } });
+      }),
+    };
+    const service = new MetaAdsSyncService(prisma, settings as any, http as any);
+
+    const result = await service.listAccountCampaigns();
+
+    expect(result).toEqual({
+      configured: true,
+      campaigns: [
+        { id: 'c-1', name: 'CE_3€', effectiveStatus: 'PAUSED', mappedFamilyName: null },
+        { id: 'c-2', name: 'Vasos_3€', effectiveStatus: 'ACTIVE', mappedFamilyName: 'LANDING VASOS' },
+      ],
+    });
+    expect((http.get.mock.calls[0] as any[])[1].params.fields).toBe('id,name,effective_status');
+  });
+
+  it('sin credenciales de Meta no llama a Meta y devuelve configured: false', async () => {
+    const http = { get: jest.fn() };
+    const service = new MetaAdsSyncService(
+      { metaCampaignMapping: { findMany: jest.fn() } } as any,
+      { getDecryptedCredentials: jest.fn().mockResolvedValue(null) } as any,
+      http as any,
+    );
+
+    expect(await service.listAccountCampaigns()).toEqual({ configured: false, campaigns: [] });
+    expect(http.get).not.toHaveBeenCalled();
+  });
+});

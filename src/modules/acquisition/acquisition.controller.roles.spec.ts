@@ -45,6 +45,12 @@ describe('AcquisitionController: permisos del rol MARKETING', () => {
     expect(() => canActivate('refreshMeta', Role.SALES)).toThrow(ForbiddenException);
   });
 
+  it('solo SUPPORT lista las campañas de la cuenta de Meta para asociarlas', () => {
+    expect(canActivate('listMetaAccountCampaigns', Role.SUPPORT)).toBe(true);
+    expect(() => canActivate('listMetaAccountCampaigns', Role.ADMIN)).toThrow(ForbiddenException);
+    expect(() => canActivate('listMetaAccountCampaigns', Role.MARKETING)).toThrow(ForbiddenException);
+  });
+
   it('SALES sigue sin poder leer el reporte', () => {
     expect(() => canActivate('report', Role.SALES)).toThrow(ForbiddenException);
   });

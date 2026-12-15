@@ -167,6 +167,16 @@ export class AcquisitionController {
     return { data: await this.metaCatalog.listMappings({ onlyActiveInMeta: onlyActiveInMeta === 'true' }) };
   }
 
+  /**
+   * 15/dic/2026: campañas de la cuenta de Meta (nombre, estado y familia a la
+   * que estan asociadas) para asociarlas desde Configuracion sin teclear IDs.
+   */
+  @Roles(Role.SUPPORT)
+  @Get('meta/account-campaigns')
+  listMetaAccountCampaigns() {
+    return this.metaSync.listAccountCampaigns();
+  }
+
   @Roles(Role.SUPPORT)
   @Post('meta/campaigns')
   createMetaCampaign(@Body() body: CreateMetaCampaignMappingDto) {

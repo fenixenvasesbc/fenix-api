@@ -44,6 +44,7 @@ type MetaInsightsRow = {
 
 type MetaCampaignStatus = {
   id: string;
+  name?: string;
   effective_status?: string;
 };
 
@@ -216,20 +217,8 @@ export class MetaAdsSyncService {
     accessToken: string,
     stats: CronRunStats,
   ): Promise<void> {
-    type CampaignsPage = { data?: MetaCampaignStatus[]; paging?: { next?: string } };
-    const actId = adAccountId.startsWith('act_') ? adAccountId : `act_${adAccountId}`;
-    const url = `https://graph.facebook.com/${this.apiVersion}/${actId}/campaigns`;
-    const byId = new Map<string, string | null>();
-    let response = await firstValueFrom(
-      this.httpService.get<CampaignsPage>(url, {
-        params: { fields: 'id,effective_status', limit: this.INSIGHTS_PAGE_LIMIT, access_token: accessToken },
-      }),
-    );
-    for (const c of response.data.data ?? []) byId.set(c.id, c.effective_status ?? null);
-    for (let page = 1; response.data.paging?.next && page < this.INSIGHTS_MAX_PAGES; page += 1) {
-      response = await firstValueFrom(this.httpService.get<CampaignsPage>(response.data.paging.next));
-      for (const c of response.data.data ?? []) byId.set(c.id, c.effective_status ?? null);
-    }
+    const campaigns = await this.fetchAccountCampaigns(adAccountId, accessToken, 'id,effective_status');
+    const byId = new Map(campaigns.map((c) => [c.id, c.effective_status ?? null]));
 
     const now = new Date();
     for (const m of mappings) {
@@ -239,6 +228,59 @@ export class MetaAdsSyncService {
       });
       bump(stats, 'statusSynced');
     }
+  }
+
+  /**
+   * 15/dic/2026: campañas de la cuenta publicitaria para elegir cual asociar
+   * a una familia en Configuracion > Campañas y familias (antes habia que
+   * hacerlo por script con el ID). Incluye a que familia esta asociada cada
+   * una, si lo esta. Sin credenciales devuelve configured: false.
+   */
+  async listAccountCampaigns(): Promise<{
+    configured: boolean;
+    campaigns: { id: string; name: string; effectiveStatus: string | null; mappedFamilyName: string | null }[];
+  }> {
+    const credentials = await this.settings.getDecryptedCredentials();
+    if (!credentials) return { configured: false, campaigns: [] };
+    const [campaigns, mappings] = await Promise.all([
+      this.fetchAccountCampaigns(credentials.adAccountId, credentials.accessToken, 'id,name,effective_status'),
+      this.prisma.metaCampaignMapping.findMany({ select: { metaCampaignId: true, family: { select: { name: true } } } }),
+    ]);
+    const mapped = new Map(mappings.map((m) => [m.metaCampaignId, m.family.name]));
+    return {
+      configured: true,
+      campaigns: campaigns
+        .map((c) => ({
+          id: c.id,
+          name: c.name ?? c.id,
+          effectiveStatus: c.effective_status ?? null,
+          mappedFamilyName: mapped.get(c.id) ?? null,
+        }))
+        .sort((a, b) => a.name.localeCompare(b.name, 'es')),
+    };
+  }
+
+  /** GET /act_<id>/campaigns, siguiendo todas las paginas. */
+  private async fetchAccountCampaigns(
+    adAccountId: string,
+    accessToken: string,
+    fields: string,
+  ): Promise<MetaCampaignStatus[]> {
+    type CampaignsPage = { data?: MetaCampaignStatus[]; paging?: { next?: string } };
+    const actId = adAccountId.startsWith('act_') ? adAccountId : `act_${adAccountId}`;
+    const url = `https://graph.facebook.com/${this.apiVersion}/${actId}/campaigns`;
+    const all: MetaCampaignStatus[] = [];
+    let response = await firstValueFrom(
+      this.httpService.get<CampaignsPage>(url, {
+        params: { fields, limit: this.INSIGHTS_PAGE_LIMIT, access_token: accessToken },
+      }),
+    );
+    all.push(...(response.data.data ?? []));
+    for (let page = 1; response.data.paging?.next && page < this.INSIGHTS_MAX_PAGES; page += 1) {
+      response = await firstValueFrom(this.httpService.get<CampaignsPage>(response.data.paging.next));
+      all.push(...(response.data.data ?? []));
+    }
+    return all;
   }
 
   private async fetchInsights(
