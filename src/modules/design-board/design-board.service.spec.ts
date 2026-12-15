@@ -1328,6 +1328,92 @@ describe('DesignBoardService', () => {
     });
   });
 
+  // Pedido explicito del usuario, 15/dic/2026: el archivo de bocetos se
+  // abre a todos los roles del modulo; SALES solo ve los suyos.
+  describe('archivo de bocetos abierto a todos (searchArchive / detalle)', () => {
+    const OTHER_ROLE: AuthUser = { userId: 'factory-1', role: Role.FACTORY, accountId: null };
+
+    beforeEach(() => {
+      prisma.$transaction.mockResolvedValue([0, []]);
+    });
+
+    it('SALES solo busca entre sus propios archivados, aunque pida otro comercial', async () => {
+      await service.searchArchive(SALES, { createdByUserId: 'sales-2' } as any);
+
+      const where = prisma.designRequest.count.mock.calls[0][0].where;
+      expect(where).toEqual(
+        expect.objectContaining({
+          archivedAt: { not: null },
+          deletedAt: null,
+          createdByUserId: 'sales-1',
+          accountId: 'account-1',
+        }),
+      );
+    });
+
+    it.each([
+      ['SALES_MANAGER', SALES_MANAGER],
+      ['DESIGNER', DESIGNER],
+      ['DESIGNER_MANAGER', MANAGER],
+      ['ADMIN', ADMIN],
+    ])('%s ve todos los archivados y puede filtrar por comercial', async (_role, user) => {
+      await service.searchArchive(user, {} as any);
+      const where = prisma.designRequest.count.mock.calls[0][0].where;
+      expect(where).not.toHaveProperty('createdByUserId');
+      expect(where).not.toHaveProperty('accountId');
+      expect(where).not.toHaveProperty('assignedUserId');
+
+      prisma.designRequest.count.mockClear();
+      await service.searchArchive(user, { createdByUserId: 'sales-2' } as any);
+      expect(prisma.designRequest.count.mock.calls[0][0].where.createdByUserId).toBe('sales-2');
+    });
+
+    it('rechaza a un rol sin acceso al modulo', async () => {
+      await expect(service.searchArchive(OTHER_ROLE, {} as any)).rejects.toBeInstanceOf(
+        ForbiddenException,
+      );
+      expect(prisma.designRequest.count).not.toHaveBeenCalled();
+    });
+
+    it('el detalle permite abrir un archivado ajeno a DESIGNER (ademas de lo visible en el tablero)', async () => {
+      prisma.designRequest.findFirst.mockResolvedValue(
+        requestRow({ column: COLUMNS[3], assignedUserId: 'designer-2' }),
+      );
+
+      await service.getRequestDetail(DESIGNER, 'req-1');
+
+      const where = prisma.designRequest.findFirst.mock.calls[0][0].where;
+      expect(where.id).toBe('req-1');
+      expect(where.deletedAt).toBeNull();
+      expect(where.OR).toEqual([
+        { assignedUserId: 'designer-1', column: { isApproved: false } },
+        { archivedAt: { not: null } },
+      ]);
+    });
+
+    it('el detalle de un archivado para SALES sigue limitado a los suyos', async () => {
+      prisma.designRequest.findFirst.mockResolvedValue(requestRow());
+
+      await service.getRequestDetail(SALES, 'req-1');
+
+      const where = prisma.designRequest.findFirst.mock.calls[0][0].where;
+      expect(where.OR[1]).toEqual({
+        archivedAt: { not: null },
+        createdByUserId: 'sales-1',
+        accountId: 'account-1',
+      });
+    });
+
+    it('el detalle de SALES_MANAGER incluye cualquier archivado', async () => {
+      prisma.designRequest.findFirst.mockResolvedValue(requestRow({ createdByUserId: 'sales-2' }));
+
+      await service.getRequestDetail(SALES_MANAGER, 'req-1');
+
+      const where = prisma.designRequest.findFirst.mock.calls[0][0].where;
+      expect(where.OR[1]).toEqual({ archivedAt: { not: null } });
+    });
+  });
+
   describe('getRequestDetail', () => {
     it('returns the request when visible, with the computed slaStatus attached', async () => {
       const request = requestRow();

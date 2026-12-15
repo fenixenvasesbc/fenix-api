@@ -263,7 +263,9 @@ export class DesignBoardController {
   // espera exactamente un segmento despues de 'requests', y
   // 'archive/search' son dos, asi que Nest nunca lo intenta resolver
   // como si 'archive' fuera un :id.
-  @Roles(Role.ADMIN, Role.DESIGNER_MANAGER)
+  // 15/dic/2026: abierto a todos los roles del modulo (SALES_MANAGER entra
+  // por herencia de SALES); el alcance por rol lo aplica el servicio.
+  @Roles(Role.ADMIN, Role.SALES, Role.DESIGNER, Role.DESIGNER_MANAGER)
   @Get('requests/archive/search')
   searchArchive(
     @Req() req: { user: AuthUser },

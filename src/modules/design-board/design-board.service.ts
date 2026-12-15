@@ -190,6 +190,26 @@ export class DesignBoardService {
     return role === Role.ADMIN || role === Role.SUPPORT;
   }
 
+  // Pedido explicito del usuario, 15/dic/2026: el archivo historico de
+  // bocetos (buscador "Archivo" y el detalle de un boceto archivado) queda
+  // abierto a todos los roles del modulo. Solo SALES se limita a los suyos;
+  // SALES_MANAGER, DESIGNER, DESIGNER_MANAGER y ADMIN/SUPPORT ven todos.
+  // Devuelve null si el rol no tiene acceso al modulo.
+  private archiveScopeWhere(user: AuthUser): Prisma.DesignRequestWhereInput | null {
+    if (user.role === Role.SALES) {
+      return { createdByUserId: user.userId, accountId: user.accountId ?? '__none__' };
+    }
+    if (
+      user.role === Role.SALES_MANAGER ||
+      user.role === Role.DESIGNER ||
+      user.role === Role.DESIGNER_MANAGER ||
+      this.isAdminLike(user.role)
+    ) {
+      return {};
+    }
+    return null;
+  }
+
   // ADR-004 Submódulo 11: publica al mismo bus de eventos que ya usa el
   // chat (RabbitMQ + SSE vía ChatEventsService), en vez de una
   // infraestructura de tiempo real nueva. El payload es deliberadamente
@@ -1108,11 +1128,20 @@ export class DesignBoardService {
   }
 
   async getRequestDetail(user: AuthUser, id: string) {
-    const where: Prisma.DesignRequestWhereInput = {
-      id,
-      deletedAt: null,
-      ...this.visibilityWhere(user),
-    };
+    // 15/dic/2026: ademas de lo visible en el tablero, cualquier boceto
+    // archivado dentro del alcance del archivo (ver archiveScopeWhere).
+    const archiveScope = this.archiveScopeWhere(user);
+    const where: Prisma.DesignRequestWhereInput = archiveScope
+      ? {
+          id,
+          deletedAt: null,
+          OR: [this.visibilityWhere(user), { archivedAt: { not: null }, ...archiveScope }],
+        }
+      : {
+          id,
+          deletedAt: null,
+          ...this.visibilityWhere(user),
+        };
 
     const request = await this.prisma.designRequest.findFirst({
       where,
@@ -2244,13 +2273,12 @@ export class DesignBoardService {
   // (pantalla aparte, no una pestaña del tablero) y con paginacion real
   // porque puede acumular años de solicitudes archivadas.
   async searchArchive(user: AuthUser, query: SearchArchivedDesignRequestsQueryDto) {
-    // Mismo criterio que "Aprobados" (visibilityWhere): este modulo es
-    // exclusivo de DESIGNER_MANAGER/ADMIN, SALES nunca ve bocetos
-    // archivados aunque sean suyos.
-    if (user.role !== Role.DESIGNER_MANAGER && !this.isAdminLike(user.role)) {
-      throw new ForbiddenException(
-        'Solo el Jefe de Diseño puede consultar el archivo histórico de bocetos',
-      );
+    // 15/dic/2026: abierto a todos los roles del modulo; SALES solo ve
+    // los suyos (ver archiveScopeWhere). Antes era exclusivo de
+    // DESIGNER_MANAGER/ADMIN.
+    const scope = this.archiveScopeWhere(user);
+    if (!scope) {
+      throw new ForbiddenException('No tienes acceso al archivo de bocetos');
     }
 
     const page = query.page && query.page > 0 ? query.page : 1;
@@ -2274,6 +2302,9 @@ export class DesignBoardService {
             ],
           }
         : {}),
+      // Va al final para que el filtro de comercial de la query no pueda
+      // saltarse el alcance de SALES.
+      ...scope,
     };
 
     // Rango de fechas opcional sobre archivedAt (cuando se marco "hecho")
