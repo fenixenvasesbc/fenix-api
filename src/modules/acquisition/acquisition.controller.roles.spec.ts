@@ -1,0 +1,43 @@
+import { ExecutionContext, ForbiddenException } from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
+import { Role } from '@prisma/client';
+import { RolesGuard } from '../auth/guards/roles.guard';
+import { AcquisitionController } from './acquisition.controller';
+
+// 15/dic/2026: el rol MARKETING solo lee los reportes de Campañas / ROI.
+// Se prueba con el guard real y los metadatos @Roles reales del controller.
+describe('AcquisitionController: permisos del rol MARKETING', () => {
+  const guard = new RolesGuard(new Reflector());
+
+  function canActivate(method: keyof AcquisitionController, role: Role): boolean {
+    const ctx = {
+      getHandler: () => AcquisitionController.prototype[method],
+      getClass: () => AcquisitionController,
+      switchToHttp: () => ({ getRequest: () => ({ user: { userId: 'u-1', role } }) }),
+    } as unknown as ExecutionContext;
+    return guard.canActivate(ctx);
+  }
+
+  it.each(['report', 'conversionLag'] as const)('MARKETING puede leer %s', (method) => {
+    expect(canActivate(method, Role.MARKETING)).toBe(true);
+  });
+
+  it.each(['report', 'conversionLag'] as const)('ADMIN y SUPPORT siguen pudiendo leer %s', (method) => {
+    expect(canActivate(method, Role.ADMIN)).toBe(true);
+    expect(canActivate(method, Role.SUPPORT)).toBe(true);
+  });
+
+  it.each(['getSpend', 'saveSpend', 'getSettings', 'createFamily', 'triggerMetaSync'] as const)(
+    'MARKETING no puede usar %s',
+    (method) => {
+      if (typeof AcquisitionController.prototype[method] !== 'function') {
+        throw new Error(`El metodo ${method} no existe en AcquisitionController`);
+      }
+      expect(() => canActivate(method, Role.MARKETING)).toThrow(ForbiddenException);
+    },
+  );
+
+  it('SALES sigue sin poder leer el reporte', () => {
+    expect(() => canActivate('report', Role.SALES)).toThrow(ForbiddenException);
+  });
+});

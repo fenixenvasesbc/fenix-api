@@ -24,6 +24,9 @@ enum Role {
   // "puede/no puede" una ruta puntual).
   DESIGNER
   DESIGNER_MANAGER
+  // 15/dic/2026: marketing. Solo ve Dashboard > Campañas / ROI, en lectura
+  // (GET /acquisition/report). La restriccion de pantallas va en la SPA.
+  MARKETING
 }
 
 enum EmployeeContractType {

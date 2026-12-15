@@ -44,6 +44,7 @@ import {
  *   unidireccional, mismo criterio que LabelMessageRule, ADR-002).
  * - Reportes, inversion diaria y objetivos: ADMIN (y SUPPORT por herencia), que son
  *   los roles con acceso al Dashboard en la SPA.
+ * - MARKETING (15/dic/2026): solo lectura de los reportes (Campañas / ROI).
  */
 @Controller('acquisition')
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -141,13 +142,13 @@ export class AcquisitionController {
   // ---- Reportes --------------------------------------------------------------
 
   /** granularity=week (martes-lunes, por defecto) o day (dias de envio). */
-  @Roles(Role.ADMIN)
+  @Roles(Role.ADMIN, Role.MARKETING)
   @Get('report')
   report(@Query() query: AcquisitionReportQueryDto) {
     return this.reports.getReport(query);
   }
 
-  @Roles(Role.ADMIN)
+  @Roles(Role.ADMIN, Role.MARKETING)
   @Get('report/conversion-lag')
   conversionLag(@Query() query: AcquisitionReportQueryDto) {
     return this.reports.getConversionLag(query);
