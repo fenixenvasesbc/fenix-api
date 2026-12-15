@@ -55,10 +55,11 @@ type MetaCampaignStatus = {
  * (mismo patrón que Repetición/Reglas de mensajes/Reenganche) y también se
  * puede disparar a mano desde la UI ("Sincronizar ahora" -> runNow()).
  *
- * Se vuelve a pedir una ventana de los últimos SYNC_WINDOW_DAYS días (no
- * solo "ayer"): Meta puede seguir ajustando el spend atribuido un par de
- * días después (conversiones tardías, revisiones), así que sobreescribir
- * esos días de nuevo en cada corrida mantiene el dato al día.
+ * Se vuelve a pedir una ventana desde el primer día del mes anterior (antes
+ * solo los últimos SYNC_WINDOW_DAYS días; ver windowStart()): Meta puede
+ * seguir ajustando el spend atribuido unos días después (conversiones
+ * tardías, revisiones), así que sobreescribir esos días de nuevo en cada
+ * corrida mantiene el dato al día, y rellena huecos si una corrida falló.
  *
  * No falla si syncEnabled está en false o faltan credenciales: simplemente
  * no hace nada (ver MetaAdsSettingsService.getDecryptedCredentials) -- así
@@ -76,6 +77,11 @@ export class MetaAdsSyncService {
   private readonly logger = new Logger(MetaAdsSyncService.name);
   private readonly apiVersion = process.env.META_ADS_API_VERSION ?? 'v21.0';
   private readonly SYNC_WINDOW_DAYS = 3;
+  // 15/dic/2026: Insights pagina los resultados (25 filas por defecto). Se
+  // piden paginas grandes y se siguen todas (antes solo se guardaba la
+  // primera y faltaba casi la mitad del gasto). Tope defensivo de paginas.
+  private readonly INSIGHTS_PAGE_LIMIT = 500;
+  private readonly INSIGHTS_MAX_PAGES = 20;
   // Graph API soporta pedir muchos ids en un solo GET /?ids=... ; nos
   // quedamos en un tamaño de lote conservador para no toparnos con límites
   // de longitud de URL si el catálogo crece mucho.
@@ -237,8 +243,7 @@ export class MetaAdsSyncService {
     accessToken: string,
   ): Promise<MetaInsightsRow[]> {
     const until = new Date();
-    const since = new Date(until);
-    since.setDate(since.getDate() - this.SYNC_WINDOW_DAYS);
+    const since = this.windowStart(until);
 
     // El Ad Account ID se guarda SIN el prefijo "act_" (asi lo pide el
     // usuario copiarlo desde Meta Ads Manager, ver docs), pero el endpoint
@@ -247,12 +252,15 @@ export class MetaAdsSyncService {
     // "Sincronizar ahora" por primera vez con datos reales).
     const actId = adAccountId.startsWith('act_') ? adAccountId : `act_${adAccountId}`;
     const url = `https://graph.facebook.com/${this.apiVersion}/${actId}/insights`;
-    const response = await firstValueFrom(
-      this.httpService.get<{ data: MetaInsightsRow[] }>(url, {
+    type InsightsPage = { data?: MetaInsightsRow[]; paging?: { next?: string } };
+    const rows: MetaInsightsRow[] = [];
+    let response = await firstValueFrom(
+      this.httpService.get<InsightsPage>(url, {
         params: {
           level: 'campaign',
           fields: 'campaign_id,campaign_name,spend,impressions,clicks',
           time_increment: 1,
+          limit: this.INSIGHTS_PAGE_LIMIT,
           time_range: JSON.stringify({
             since: this.toDateKey(since),
             until: this.toDateKey(until),
@@ -261,7 +269,26 @@ export class MetaAdsSyncService {
         },
       }),
     );
-    return response.data.data ?? [];
+    rows.push(...(response.data.data ?? []));
+    // paging.next ya trae todos los parametros (incluido el token).
+    for (let page = 1; response.data.paging?.next && page < this.INSIGHTS_MAX_PAGES; page += 1) {
+      response = await firstValueFrom(this.httpService.get<InsightsPage>(response.data.paging.next));
+      rows.push(...(response.data.data ?? []));
+    }
+    return rows;
+  }
+
+  /**
+   * Inicio de la ventana que se vuelve a pedir en cada corrida: el primer dia
+   * del mes anterior (15/dic/2026, para que la vista mensual del ROI tenga
+   * siempre el mes en curso y el anterior completos y corregidos), o
+   * SYNC_WINDOW_DAYS atras si eso fuera anterior.
+   */
+  windowStart(until: Date): Date {
+    const recent = new Date(until);
+    recent.setDate(recent.getDate() - this.SYNC_WINDOW_DAYS);
+    const previousMonth = new Date(Date.UTC(until.getUTCFullYear(), until.getUTCMonth() - 1, 1));
+    return previousMonth < recent ? previousMonth : recent;
   }
 
   private toDateKey(date: Date): string {

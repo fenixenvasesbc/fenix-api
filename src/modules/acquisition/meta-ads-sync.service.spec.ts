@@ -1,3 +1,4 @@
+import { of } from 'rxjs';
 import { MetaAdsSyncService } from './meta-ads-sync.service';
 
 // 15/dic/2026: sincronizacion al entrar en Campañas / ROI. Solo se llama a
@@ -90,5 +91,92 @@ describe('MetaAdsSyncService.refreshIfStale', () => {
 
     expect(again.refreshed).toBe(false);
     expect(settings.getDecryptedCredentials).toHaveBeenCalledTimes(1);
+  });
+});
+
+// 15/dic/2026: Meta Insights pagina los resultados; antes solo se guardaba la
+// primera pagina (25 filas) y faltaba casi la mitad del gasto.
+describe('MetaAdsSyncService: paginacion y ventana de Insights', () => {
+  const NOW = new Date('2026-12-15T12:00:00Z');
+  let prisma: any;
+  let settings: { getDecryptedCredentials: jest.Mock; recordSyncResult: jest.Mock };
+  let http: { get: jest.Mock };
+  let service: MetaAdsSyncService;
+
+  const row = (campaignId: string, day: string, spend: string) => ({
+    campaign_id: campaignId,
+    spend,
+    date_start: day,
+  });
+
+  beforeEach(() => {
+    jest.useFakeTimers().setSystemTime(NOW);
+    prisma = {
+      metaCampaignMapping: {
+        findMany: jest.fn().mockResolvedValue([
+          { id: 'map-1', metaCampaignId: 'c-1' },
+          { id: 'map-2', metaCampaignId: 'c-2' },
+        ]),
+        update: jest.fn(),
+      },
+      campaignDailySpend: { upsert: jest.fn() },
+      metaAdsSettings: { findUnique: jest.fn() },
+    };
+    settings = {
+      getDecryptedCredentials: jest.fn().mockResolvedValue({ adAccountId: '123', accessToken: 'tok' }),
+      recordSyncResult: jest.fn(),
+    };
+    http = { get: jest.fn() };
+    service = new MetaAdsSyncService(prisma, settings as any, http as any);
+  });
+
+  afterEach(() => jest.useRealTimers());
+
+  it('sigue paging.next hasta la ultima pagina y guarda todas las filas', async () => {
+    http.get.mockImplementation((url: string, config?: { params?: Record<string, unknown> }) => {
+      if (config?.params?.ids) return of({ data: {} }); // effective_status
+      if (url.endsWith('/insights')) {
+        return of({ data: { data: [row('c-1', '2026-12-14', '10.50')], paging: { next: 'https://graph/next-1' } } });
+      }
+      if (url === 'https://graph/next-1') {
+        return of({ data: { data: [row('c-2', '2026-12-14', '4.00')], paging: { next: 'https://graph/next-2' } } });
+      }
+      if (url === 'https://graph/next-2') {
+        return of({ data: { data: [row('c-1', '2026-12-15', '1.25')] } });
+      }
+      throw new Error(`URL inesperada ${url}`);
+    });
+
+    const stats = await service.runNow();
+
+    expect(stats.synced).toBe(3);
+    expect(prisma.campaignDailySpend.upsert).toHaveBeenCalledTimes(3);
+    const saved = prisma.campaignDailySpend.upsert.mock.calls.map((c: any[]) => [
+      c[0].create.mappingId,
+      c[0].create.spendCents,
+    ]);
+    expect(saved).toEqual([
+      ['map-1', 1050],
+      ['map-2', 400],
+      ['map-1', 125],
+    ]);
+  });
+
+  it('pide paginas grandes y la ventana desde el primer dia del mes anterior', async () => {
+    http.get.mockImplementation((url: string, config?: { params?: Record<string, unknown> }) =>
+      config?.params?.ids ? of({ data: {} }) : of({ data: { data: [] } }),
+    );
+
+    await service.runNow();
+
+    const insightsCall = http.get.mock.calls.find((c: any[]) => String(c[0]).endsWith('/insights'));
+    expect(insightsCall[0]).toContain('/act_123/insights');
+    expect(insightsCall[1].params.limit).toBe(500);
+    expect(JSON.parse(insightsCall[1].params.time_range)).toEqual({ since: '2026-11-01', until: '2026-12-15' });
+  });
+
+  it('windowStart: a principio de mes sigue cubriendo el mes anterior completo', () => {
+    expect(service.windowStart(new Date('2027-01-02T10:00:00Z')).toISOString().slice(0, 10)).toBe('2026-12-01');
+    expect(service.windowStart(new Date('2026-12-31T10:00:00Z')).toISOString().slice(0, 10)).toBe('2026-11-01');
   });
 });
