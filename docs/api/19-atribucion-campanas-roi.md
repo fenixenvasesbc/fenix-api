@@ -120,6 +120,9 @@ Primera respuesta: el primer mensaje entrante anterior al boceto y, si el lead t
 
 ## ADR-009: integración con Meta Ads — Fase 1 (sincronizar gasto real)
 
+
+**Sincronización (corregida 15/dic/2026):** cada corrida pide a Insights el gasto diario por campaña desde el primer día del mes anterior hasta hoy, en páginas de 500 filas y siguiendo `paging.next` hasta el final. Antes solo se guardaba la primera página (25 filas) y faltaba casi la mitad del gasto.
+
 Objetivo: sincronizar la inversión real de Meta Ads y, en fases posteriores, gestionar las campañas (pausar/reanudar, presupuesto) desde Fenix. Esta sección cubre solo la **Fase 1** (lectura del gasto real); la gestión y la optimización automática están planificadas en `claude/adr-009-integracion-meta-ads.md` (Project Fenix) pero no implementadas todavía.
 
 ### Modelo de datos
