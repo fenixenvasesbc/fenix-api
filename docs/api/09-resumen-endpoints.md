@@ -228,6 +228,7 @@ Detalle en [Atribución de captación y ROI semanal de campañas](./19-atribucio
 | `GET`/`PATCH` | `/acquisition/meta/settings` | `ADMIN`, `SUPPORT` / `SUPPORT` | Configuración de Meta Ads (cuenta publicitaria; el token no se expone). |
 | `GET` | `/acquisition/meta/campaigns` | `ADMIN`, `SUPPORT` | Campañas de Meta con estado efectivo y vínculo a familia. |
 | `POST`/`PATCH`/`DELETE` | `/acquisition/meta/campaigns[/:id]` | `SUPPORT` | Vincular campañas de Meta a familias. |
+| `GET` | `/acquisition/meta/account-campaigns` | `SUPPORT` | Campañas de la cuenta de Meta (nombre, estado, familia asociada) para asociarlas desde Configuración. |
 | `POST` | `/acquisition/meta/refresh` | `ADMIN`, `SUPPORT`, `MARKETING` | Sincroniza con Meta al abrir Campañas / ROI si la última sincronización tiene más de 10 minutos. |
 | `POST` | `/acquisition/meta/sync` | `SUPPORT` | "Sincronizar ahora": trae el gasto real de Meta Ads (ADR-009). |
 
