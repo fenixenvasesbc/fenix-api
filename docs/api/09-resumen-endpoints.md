@@ -223,11 +223,12 @@ Detalle en [Atribución de captación y ROI semanal de campañas](./19-atribucio
 | `PATCH`/`DELETE` | `/acquisition/templates/:id` | `SUPPORT` | Mover/asignar familia; borrar si no tiene toques. |
 | `GET`/`PUT` | `/acquisition/spend` | `ADMIN`, `SUPPORT` | Objetivo €/mensaje por familia (vigente desde una fecha). La inversión diaria manual sigue en la API, pero la SPA ya no la edita: viene de Meta. |
 | `GET`/`PATCH` | `/acquisition/settings` | `ADMIN`, `SUPPORT` / `SUPPORT` | Etiqueta de presupuesto enviado. |
-| `GET` | `/acquisition/report` | `ADMIN`, `SUPPORT`, `MARKETING` | Embudo por semana (martes–lunes) o día, por familia o país. |
+| `GET` | `/acquisition/report` | `ADMIN`, `SUPPORT`, `MARKETING` | Embudo por mes, semana (martes–lunes) o día, por familia o país. |
 | `GET` | `/acquisition/report/conversion-lag` | `ADMIN`, `SUPPORT`, `MARKETING` | Tiempos de conversión y madurez. |
 | `GET`/`PATCH` | `/acquisition/meta/settings` | `ADMIN`, `SUPPORT` / `SUPPORT` | Configuración de Meta Ads (cuenta publicitaria; el token no se expone). |
 | `GET` | `/acquisition/meta/campaigns` | `ADMIN`, `SUPPORT` | Campañas de Meta con estado efectivo y vínculo a familia. |
 | `POST`/`PATCH`/`DELETE` | `/acquisition/meta/campaigns[/:id]` | `SUPPORT` | Vincular campañas de Meta a familias. |
+| `POST` | `/acquisition/meta/refresh` | `ADMIN`, `SUPPORT`, `MARKETING` | Sincroniza con Meta al abrir Campañas / ROI si la última sincronización tiene más de 10 minutos. |
 | `POST` | `/acquisition/meta/sync` | `SUPPORT` | "Sincronizar ahora": trae el gasto real de Meta Ads (ADR-009). |
 
 ## Asistente interno
