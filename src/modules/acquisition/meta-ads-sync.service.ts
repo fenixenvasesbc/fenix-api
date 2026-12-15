@@ -82,10 +82,6 @@ export class MetaAdsSyncService {
   // primera y faltaba casi la mitad del gasto). Tope defensivo de paginas.
   private readonly INSIGHTS_PAGE_LIMIT = 500;
   private readonly INSIGHTS_MAX_PAGES = 20;
-  // Graph API soporta pedir muchos ids en un solo GET /?ids=... ; nos
-  // quedamos en un tamaño de lote conservador para no toparnos con límites
-  // de longitud de URL si el catálogo crece mucho.
-  private readonly STATUS_BATCH_SIZE = 50;
   // Pedido del usuario, 15/dic/2026: al entrar en Campañas / ROI se pide una
   // sincronizacion. Para no llamar a Meta en cada visita, solo si la ultima
   // (cron, manual o de otra visita) tiene mas de este tiempo.
@@ -194,7 +190,7 @@ export class MetaAdsSyncService {
     }
 
     try {
-      await this.syncEffectiveStatuses(mappings, credentials.accessToken, stats);
+      await this.syncEffectiveStatuses(mappings, credentials.adAccountId, credentials.accessToken, stats);
     } catch (e) {
       // No tiramos abajo toda la corrida por esto: el gasto ya se guardo
       // arriba. Solo lo dejamos anotado en el resumen del cron.
@@ -207,34 +203,41 @@ export class MetaAdsSyncService {
   }
 
   /**
-   * Trae el effective_status de cada campaña mapeada y lo guarda. Se hace
-   * en lotes con GET /{api_version}/?ids=id1,id2,...&fields=effective_status
-   * (no requiere el ad account, Meta resuelve cada id directamente).
+   * Trae el effective_status de cada campaña mapeada y lo guarda.
+   * 15/dic/2026: antes se pedia GET /?ids=id1,id2,... pero Meta ya no admite
+   * el parametro `ids` ("deprecated in v26.0+", code 100) y fallaba en cada
+   * corrida. Ahora se listan las campañas de la cuenta publicitaria
+   * (GET /act_<id>/campaigns, paginado) y se cruzan por id. Una campaña que no
+   * aparezca queda con estado null.
    */
   private async syncEffectiveStatuses(
     mappings: { id: string; metaCampaignId: string }[],
+    adAccountId: string,
     accessToken: string,
     stats: CronRunStats,
   ): Promise<void> {
+    type CampaignsPage = { data?: MetaCampaignStatus[]; paging?: { next?: string } };
+    const actId = adAccountId.startsWith('act_') ? adAccountId : `act_${adAccountId}`;
+    const url = `https://graph.facebook.com/${this.apiVersion}/${actId}/campaigns`;
+    const byId = new Map<string, string | null>();
+    let response = await firstValueFrom(
+      this.httpService.get<CampaignsPage>(url, {
+        params: { fields: 'id,effective_status', limit: this.INSIGHTS_PAGE_LIMIT, access_token: accessToken },
+      }),
+    );
+    for (const c of response.data.data ?? []) byId.set(c.id, c.effective_status ?? null);
+    for (let page = 1; response.data.paging?.next && page < this.INSIGHTS_MAX_PAGES; page += 1) {
+      response = await firstValueFrom(this.httpService.get<CampaignsPage>(response.data.paging.next));
+      for (const c of response.data.data ?? []) byId.set(c.id, c.effective_status ?? null);
+    }
+
     const now = new Date();
-    for (let i = 0; i < mappings.length; i += this.STATUS_BATCH_SIZE) {
-      const batch = mappings.slice(i, i + this.STATUS_BATCH_SIZE);
-      const ids = batch.map((m) => m.metaCampaignId).join(',');
-      const url = `https://graph.facebook.com/${this.apiVersion}/`;
-      const response = await firstValueFrom(
-        this.httpService.get<Record<string, MetaCampaignStatus>>(url, {
-          params: { ids, fields: 'id,effective_status', access_token: accessToken },
-        }),
-      );
-      const byId = response.data ?? {};
-      for (const m of batch) {
-        const status = byId[m.metaCampaignId]?.effective_status ?? null;
-        await this.prisma.metaCampaignMapping.update({
-          where: { id: m.id },
-          data: { metaEffectiveStatus: status, metaStatusSyncedAt: now },
-        });
-        bump(stats, 'statusSynced');
-      }
+    for (const m of mappings) {
+      await this.prisma.metaCampaignMapping.update({
+        where: { id: m.id },
+        data: { metaEffectiveStatus: byId.get(m.metaCampaignId) ?? null, metaStatusSyncedAt: now },
+      });
+      bump(stats, 'statusSynced');
     }
   }
 

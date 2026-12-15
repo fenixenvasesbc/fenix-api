@@ -134,7 +134,7 @@ describe('MetaAdsSyncService: paginacion y ventana de Insights', () => {
 
   it('sigue paging.next hasta la ultima pagina y guarda todas las filas', async () => {
     http.get.mockImplementation((url: string, config?: { params?: Record<string, unknown> }) => {
-      if (config?.params?.ids) return of({ data: {} }); // effective_status
+      if (url.endsWith('/campaigns')) return of({ data: { data: [] } }); // effective_status
       if (url.endsWith('/insights')) {
         return of({ data: { data: [row('c-1', '2026-12-14', '10.50')], paging: { next: 'https://graph/next-1' } } });
       }
@@ -163,9 +163,7 @@ describe('MetaAdsSyncService: paginacion y ventana de Insights', () => {
   });
 
   it('pide paginas grandes y la ventana desde el primer dia del mes anterior', async () => {
-    http.get.mockImplementation((url: string, config?: { params?: Record<string, unknown> }) =>
-      config?.params?.ids ? of({ data: {} }) : of({ data: { data: [] } }),
-    );
+    http.get.mockImplementation(() => of({ data: { data: [] } }));
 
     await service.runNow();
 
@@ -178,5 +176,70 @@ describe('MetaAdsSyncService: paginacion y ventana de Insights', () => {
   it('windowStart: a principio de mes sigue cubriendo el mes anterior completo', () => {
     expect(service.windowStart(new Date('2027-01-02T10:00:00Z')).toISOString().slice(0, 10)).toBe('2026-12-01');
     expect(service.windowStart(new Date('2026-12-31T10:00:00Z')).toISOString().slice(0, 10)).toBe('2026-11-01');
+  });
+});
+
+// 15/dic/2026: el estado (activa/pausada) se pedia con GET /?ids=..., que Meta
+// ya no admite ("deprecated in v26.0+"), y fallaba en cada corrida.
+describe('MetaAdsSyncService: estado de las campañas', () => {
+  let prisma: any;
+  let http: { get: jest.Mock };
+  let service: MetaAdsSyncService;
+
+  beforeEach(() => {
+    prisma = {
+      metaCampaignMapping: {
+        findMany: jest.fn().mockResolvedValue([
+          { id: 'map-1', metaCampaignId: 'c-1' },
+          { id: 'map-2', metaCampaignId: 'c-2' },
+          { id: 'map-3', metaCampaignId: 'c-borrada' },
+        ]),
+        update: jest.fn(),
+      },
+      campaignDailySpend: { upsert: jest.fn() },
+    };
+    const settings = {
+      getDecryptedCredentials: jest.fn().mockResolvedValue({ adAccountId: '123', accessToken: 'tok' }),
+      recordSyncResult: jest.fn(),
+    };
+    http = { get: jest.fn() };
+    service = new MetaAdsSyncService(prisma, settings as any, http as any);
+  });
+
+  it('lee las campañas de la cuenta (paginadas, sin el parametro ids) y guarda el estado de cada una', async () => {
+    http.get.mockImplementation((url: string) => {
+      if (url.endsWith('/insights')) return of({ data: { data: [] } });
+      if (url.endsWith('/act_123/campaigns')) {
+        return of({
+          data: { data: [{ id: 'c-1', effective_status: 'ACTIVE' }], paging: { next: 'https://graph/camp-2' } },
+        });
+      }
+      if (url === 'https://graph/camp-2') return of({ data: { data: [{ id: 'c-2', effective_status: 'PAUSED' }] } });
+      throw new Error(`URL inesperada ${url}`);
+    });
+
+    const stats = await service.runNow();
+
+    const campaignsCall = http.get.mock.calls.find((c: any[]) => String(c[0]).endsWith('/campaigns'));
+    expect(campaignsCall[1].params).not.toHaveProperty('ids');
+    expect(campaignsCall[1].params.fields).toBe('id,effective_status');
+    const saved = Object.fromEntries(
+      prisma.metaCampaignMapping.update.mock.calls.map((c: any[]) => [c[0].where.id, c[0].data.metaEffectiveStatus]),
+    );
+    expect(saved).toEqual({ 'map-1': 'ACTIVE', 'map-2': 'PAUSED', 'map-3': null });
+    expect(stats.statusSynced).toBe(3);
+    expect(stats.statusFailed).toBeUndefined();
+  });
+
+  it('si Meta falla al leer los estados no tira la corrida (el gasto ya se guardo)', async () => {
+    http.get.mockImplementation((url: string) => {
+      if (url.endsWith('/insights')) return of({ data: { data: [] } });
+      throw new Error('Meta caido');
+    });
+
+    const stats = await service.runNow();
+
+    expect(stats.statusFailed).toBe(1);
+    expect(prisma.metaCampaignMapping.update).not.toHaveBeenCalled();
   });
 });
