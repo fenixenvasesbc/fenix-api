@@ -85,6 +85,10 @@ type AttributedRow = {
  *   el periodo de entrada del lead.
  * - Inversion: suma de los importes diarios vigentes de cada dia natural del
  *   periodo (el lunes incluye sabado y domingo).
+ * - Inversion real de Meta (15/dic/2026, ADR-009): desde el primer dia con
+ *   gasto sincronizado de Meta (CampaignDailySpend), la inversion de cada
+ *   dia es la suma del gasto real de las campañas de la familia; antes de
+ *   esa fecha se siguen usando los importes manuales.
  * - Objetivo €/mensaje: el vigente el dia de entrada de cada lead (media
  *   ponderada por mensajes); sin mensajes, media de los objetivos diarios.
  * Todo se resuelve al consultar (sin snapshot).
@@ -95,6 +99,38 @@ export class AcquisitionReportService {
     private readonly prisma: PrismaService,
     private readonly spend: AcquisitionSpendService,
   ) {}
+
+  // ---------------------------------------------------------------------
+  // Inversion real de Meta (ADR-009, conectada al reporte el 15/dic/2026)
+  // ---------------------------------------------------------------------
+
+  /**
+   * Gasto real sincronizado de Meta por familia y dia, entre `fromDay` y
+   * `toDay` (ambos incluidos). `start` es el primer dia con datos de Meta en
+   * toda la tabla: desde ese dia el reporte usa solo Meta (sin datos = sin
+   * inversion ese dia); antes, los importes manuales. null si aun no hay datos.
+   */
+  async loadMetaSpend(fromDay: string, toDay: string) {
+    const [first, rows] = await Promise.all([
+      this.prisma.campaignDailySpend.aggregate({ _min: { date: true } }),
+      this.prisma.campaignDailySpend.findMany({
+        where: { date: { gte: new Date(`${fromDay}T00:00:00Z`), lte: new Date(`${toDay}T00:00:00Z`) } },
+        select: { date: true, spendCents: true, mapping: { select: { familyId: true } } },
+      }),
+    ]);
+    const byFamilyDay = new Map<string, number>();
+    const families = new Set<string>();
+    for (const r of rows) {
+      const key = `${r.mapping.familyId}|${toKey(r.date)}`;
+      byFamilyDay.set(key, (byFamilyDay.get(key) ?? 0) + r.spendCents);
+      families.add(r.mapping.familyId);
+    }
+    return {
+      start: first._min.date ? toKey(first._min.date) : null,
+      byFamilyDay,
+      families,
+    };
+  }
 
   // ---------------------------------------------------------------------
   // Reporte por periodo (semana martes-lunes o dia de envio)
@@ -131,6 +167,7 @@ export class AcquisitionReportService {
       this.spend.loadSchedules(),
       this.computeMaturity(),
     ]);
+    const metaSpend = await this.loadMetaSpend(calendarDays[0], calendarDays[calendarDays.length - 1]);
     const quoteRows = settings.quoteLabelCode
       ? await this.loadQuotes(settings.quoteLabelCode, range.start, range.end)
       : [];
@@ -195,11 +232,15 @@ export class AcquisitionReportService {
     for (const f of families) {
       const rates = schedules.spend.get(f.id);
       const targets = schedules.target.get(f.id);
-      if (!rates && !targets) continue;
+      if (!rates && !targets && !metaSpend.families.has(f.id)) continue;
       for (const day of calendarDays) {
         const period = periodOf(day);
         if (!periodSet.has(period)) continue;
-        const amount = valueOn(rates, day)?.value ?? null;
+        // Desde que hay datos de Meta manda el gasto real; antes, el manual.
+        const amount =
+          metaSpend.start !== null && day >= metaSpend.start
+            ? metaSpend.byFamilyDay.get(`${f.id}|${day}`) ?? null
+            : valueOn(rates, day)?.value ?? null;
         const target = isSendDay(day) ? valueOn(targets, day)?.value ?? null : null;
         if (amount === null && target === null) continue;
         const c = cell(f.id, period)!;

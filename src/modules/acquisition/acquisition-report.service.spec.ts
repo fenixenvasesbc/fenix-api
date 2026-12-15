@@ -26,6 +26,8 @@ describe('AcquisitionReportService (ADR-007)', () => {
   let rates: any[];
   let targets: any[];
   let quoteLabelCode: string | null;
+  // Gasto real de Meta (CampaignDailySpend). Vacio = aun no hay datos de Meta.
+  let metaRows: { date: Date; spendCents: number; mapping: { familyId: string } }[];
 
   const prisma = {
     investmentFamily: { findMany: jest.fn(), count: jest.fn() },
@@ -33,6 +35,7 @@ describe('AcquisitionReportService (ADR-007)', () => {
     familyLeadTarget: { findMany: jest.fn(), upsert: jest.fn() },
     acquisitionSettings: { findUnique: jest.fn(), upsert: jest.fn() },
     leadLabelDefinition: { findUnique: jest.fn(), count: jest.fn() },
+    campaignDailySpend: { aggregate: jest.fn(), findMany: jest.fn() },
     $queryRaw: jest.fn(),
     $transaction: jest.fn(),
   };
@@ -63,6 +66,20 @@ describe('AcquisitionReportService (ADR-007)', () => {
     rates = [];
     targets = [];
     quoteLabelCode = 'presupuesto-enviado';
+    metaRows = [];
+    // El primer dia con datos se calcula sobre TODA la tabla (metaRows hace
+    // de tabla completa); findMany aplica el rango pedido como haria Prisma.
+    prisma.campaignDailySpend.aggregate.mockImplementation(async () => ({
+      _min: {
+        date: metaRows.length
+          ? new Date(Math.min(...metaRows.map((r) => r.date.getTime())))
+          : null,
+      },
+    }));
+    prisma.campaignDailySpend.findMany.mockImplementation(
+      async (args: { where: { date: { gte: Date; lte: Date } } }) =>
+        metaRows.filter((r) => r.date >= args.where.date.gte && r.date <= args.where.date.lte),
+    );
     prisma.investmentFamily.findMany.mockResolvedValue(families);
     prisma.familySpendRate.findMany.mockImplementation(async () => rates);
     prisma.familyLeadTarget.findMany.mockImplementation(async () => targets);
@@ -90,6 +107,71 @@ describe('AcquisitionReportService (ADR-007)', () => {
     familyId,
     effectiveFrom: d(from),
     targetCentsPerLead: cents,
+  });
+
+  // 15/dic/2026 (ADR-009): el panel deja de pedir la inversion a mano y usa
+  // el gasto real de Meta desde el primer dia sincronizado.
+  describe('inversion real de Meta', () => {
+    const meta = (familyId: string, day: string, cents: number) => ({
+      date: d(day),
+      spendCents: cents,
+      mapping: { familyId },
+    });
+
+    it('desde el primer dia con datos de Meta usa el gasto real (sumando campañas de la familia) y antes el manual', async () => {
+      rates = [rate('f-pizza', '2026-11-01', 1000)];
+      metaRows = [
+        meta('f-pizza', '2026-11-20', 1500),
+        meta('f-pizza', '2026-11-20', 500), // segunda campaña de la misma familia
+        meta('f-pizza', '2026-11-21', 1200),
+      ];
+
+      const report = await service.getReport({ from: '2026-11-17', to: '2026-11-23' });
+
+      // mar-jue (17-19) manual 3 x 10 €; vie 20 Meta 20 €; sab 21 Meta 12 €;
+      // dom 22 y lun 23 sin datos de Meta -> nada (ya no se usa el manual).
+      expect(report.rows.find((r) => r.key === 'f-pizza')!.periods[0].spendCents).toBe(3 * 1000 + 2000 + 1200);
+    });
+
+    it('una familia sin campaña en Meta no tiene inversion desde que hay datos de Meta', async () => {
+      rates = [rate('f-pizza-fr', '2026-11-01', 1000)];
+      metaRows = [meta('f-pizza', '2026-11-10', 999)];
+
+      const report = await service.getReport({ from: '2026-11-17', to: '2026-11-23' });
+
+      expect(report.rows.find((r) => r.key === 'f-pizza-fr')!.periods[0].spendCents).toBeNull();
+    });
+
+    it('una familia con gasto de Meta pero sin importes manuales aparece igualmente', async () => {
+      metaRows = [meta('f-pizza-fr', '2026-11-18', 3300)];
+
+      const report = await service.getReport({ from: '2026-11-17', to: '2026-11-23' });
+
+      expect(report.rows.find((r) => r.key === 'f-pizza-fr')!.periods[0].spendCents).toBe(3300);
+      expect(report.totals.totals.spendCents).toBe(3300);
+    });
+
+    it('vista diaria: el gasto de sabado y domingo de Meta se suma al lunes', async () => {
+      metaRows = [
+        meta('f-pizza', '2026-11-21', 100),
+        meta('f-pizza', '2026-11-22', 200),
+        meta('f-pizza', '2026-11-23', 300),
+      ];
+
+      const report = await service.getReport({ granularity: 'day', from: '2026-11-17', to: '2026-11-23' });
+
+      const pizza = report.rows.find((r) => r.key === 'f-pizza')!;
+      const monday = pizza.periods.find((p) => p.key === '2026-11-23')!;
+      expect(monday.spendCents).toBe(600);
+    });
+
+    it('sin ningun dato de Meta todo sigue con los importes manuales', async () => {
+      rates = [rate('f-pizza', '2026-11-01', 1000)];
+
+      const report = await service.getReport({ from: '2026-11-17', to: '2026-11-23' });
+
+      expect(report.rows.find((r) => r.key === 'f-pizza')!.periods[0].spendCents).toBe(7 * 1000);
+    });
   });
 
   describe('vista semanal (martes-lunes)', () => {
