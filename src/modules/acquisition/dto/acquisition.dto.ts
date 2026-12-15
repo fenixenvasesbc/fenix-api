@@ -149,8 +149,8 @@ export class AcquisitionReportQueryDto {
   groupBy?: 'family' | 'country';
 
   @IsOptional()
-  @IsIn(['week', 'day'])
-  granularity?: 'week' | 'day';
+  @IsIn(['week', 'day', 'month'])
+  granularity?: 'week' | 'day' | 'month';
 }
 
 // ---------------------------------------------------------------------------

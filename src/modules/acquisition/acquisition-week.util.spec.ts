@@ -1,6 +1,11 @@
 import {
   addDays,
+  addMonths,
   coarseUtcRange,
+  currentMonthStart,
+  monthEndOf,
+  monthStartOf,
+  monthsBetween,
   daysBetween,
   isDateKey,
   isSendDay,
@@ -51,5 +56,36 @@ describe('acquisition-week.util (ADR-007)', () => {
     expect(addDays('2026-12-30', 3)).toBe('2027-01-02');
     expect(isDateKey('2026-02-30')).toBe(false);
     expect(isDateKey('2026-11-23')).toBe(true);
+  });
+});
+
+// Vista mensual del ROI (15/dic/2026).
+describe('meses naturales', () => {
+  it('inicio y fin de mes, incluidos febrero bisiesto y diciembre', () => {
+    expect(monthStartOf('2026-12-15')).toBe('2026-12-01');
+    expect(monthEndOf('2026-12-15')).toBe('2026-12-31');
+    expect(monthEndOf('2028-02-10')).toBe('2028-02-29');
+    expect(monthEndOf('2026-02-01')).toBe('2026-02-28');
+  });
+
+  it('addMonths cruza el cambio de año en los dos sentidos', () => {
+    expect(addMonths('2026-12-01', 1)).toBe('2027-01-01');
+    expect(addMonths('2026-01-01', -1)).toBe('2025-12-01');
+    expect(addMonths('2026-12-01', -5)).toBe('2026-07-01');
+  });
+
+  it('monthsBetween incluye los dos extremos', () => {
+    expect(monthsBetween('2026-10-01', '2027-01-01')).toEqual([
+      '2026-10-01',
+      '2026-11-01',
+      '2026-12-01',
+      '2027-01-01',
+    ]);
+    expect(monthsBetween('2026-12-01', '2026-11-01')).toEqual([]);
+  });
+
+  it('currentMonthStart usa la fecha de Madrid (31/dic 23:30 UTC ya es enero)', () => {
+    expect(currentMonthStart(new Date('2026-12-31T23:30:00Z'))).toBe('2027-01-01');
+    expect(currentMonthStart(new Date('2026-12-15T10:00:00Z'))).toBe('2026-12-01');
   });
 });

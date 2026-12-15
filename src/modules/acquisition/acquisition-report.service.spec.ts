@@ -292,6 +292,71 @@ describe('AcquisitionReportService (ADR-007)', () => {
     });
   });
 
+  // 15/dic/2026: vista mensual (meses naturales), la que muestra la SPA por defecto.
+  describe('vista mensual', () => {
+    it('por defecto devuelve los ultimos 6 meses terminando en el mes actual', async () => {
+      const report = await service.getReport({ granularity: 'month' });
+      expect(report.granularity).toBe('month');
+      expect(report.periods.map((p) => p.key)).toEqual([
+        '2026-06-01',
+        '2026-07-01',
+        '2026-08-01',
+        '2026-09-01',
+        '2026-10-01',
+        '2026-11-01',
+      ]);
+      expect(report.periods[5]).toEqual({
+        key: '2026-11-01',
+        start: '2026-11-01',
+        end: '2026-11-30',
+        status: 'CURRENT',
+      });
+      expect(report.from).toBe('2026-06-01');
+      expect(report.to).toBe('2026-11-30');
+    });
+
+    it('agrupa mensajes, bocetos e inversion (manual y de Meta) por mes natural', async () => {
+      touchRows = [touch('a', '2026-10-31'), touch('b', '2026-11-01'), touch('c', '2026-11-30')];
+      attributedRows = [attributed('2026-10-31T09:00:00Z', true), attributed('2026-11-02T09:00:00Z')];
+      rates = [rate('f-pizza', '2026-10-01', 1000)];
+      metaRows = [
+        { date: d('2026-11-10'), spendCents: 5000, mapping: { familyId: 'f-pizza' } },
+        { date: d('2026-11-29'), spendCents: 2500, mapping: { familyId: 'f-pizza' } },
+      ];
+
+      const report = await service.getReport({ granularity: 'month', from: '2026-10-15', to: '2026-11-20' });
+
+      expect(report.periods.map((p) => p.key)).toEqual(['2026-10-01', '2026-11-01']);
+      const pizza = report.rows.find((r) => r.key === 'f-pizza')!;
+      // octubre: 31 dias manuales a 10 € (Meta empieza el 10/nov)
+      expect(pizza.periods[0]).toEqual(
+        expect.objectContaining({ leads: 1, bocetos: 1, approved: 1, spendCents: 31 * 1000 }),
+      );
+      // noviembre: del 1 al 9 manual (9 x 10 €) y desde el 10 solo Meta
+      expect(pizza.periods[1]).toEqual(
+        expect.objectContaining({ leads: 2, bocetos: 1, approved: 0, spendCents: 9 * 1000 + 5000 + 2500 }),
+      );
+    });
+
+    it('estado: madura cuando el ultimo dia del mes ya tiene el plazo de madurez', async () => {
+      const report = await service.getReport({ granularity: 'month', from: '2026-06-01', to: '2026-11-01' });
+      const status = Object.fromEntries(report.periods.map((p) => [p.key, p.status]));
+      // sin aprobaciones, madurez provisional de 4 semanas; hoy es 25/nov
+      expect(report.maturity.weeks).toBe(4);
+      expect(status['2026-11-01']).toBe('CURRENT');
+      // 31/oct + 28 dias = 28/nov, todavia no ha llegado
+      expect(status['2026-10-01']).toBe('IN_PROGRESS');
+      // 30/sep + 28 dias = 28/oct, ya paso
+      expect(status['2026-09-01']).toBe('MATURE');
+    });
+
+    it('rechaza rangos de mas de 24 meses', async () => {
+      await expect(
+        service.getReport({ granularity: 'month', from: '2024-01-01', to: '2026-11-01' }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    });
+  });
+
   describe('vista diaria (dias de envio)', () => {
     it('muestra mar-vie y lunes; el lunes suma la inversion y los leads de sabado y domingo', async () => {
       touchRows = [

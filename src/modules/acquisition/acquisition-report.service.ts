@@ -5,12 +5,17 @@ import { AcquisitionSpendService, valueOn } from './acquisition-spend.service';
 import {
   ACQUISITION_TIME_ZONE,
   addDays,
+  addMonths,
   coarseUtcRange,
+  currentMonthStart,
   currentWeekStart,
   daysBetween,
   isDateKey,
   isSendDay,
   madridDateKey,
+  monthEndOf,
+  monthStartOf,
+  monthsBetween,
   sendDayOf,
   weekStartOf,
   weeksBetween,
@@ -22,6 +27,9 @@ export const NO_CAMPAIGN_KEY = '__no_campaign__';
 const DEFAULT_WEEKS = 8;
 const MAX_WEEKS = 104;
 const MAX_DAYS = 92;
+// Vista mensual (15/dic/2026): por defecto los ultimos 6 meses, maximo 24.
+const DEFAULT_MONTHS = 6;
+const MAX_MONTHS = 24;
 // Ventana para calcular la madurez (tiempos de conversion historicos)
 const MATURITY_LOOKBACK_WEEKS = 26;
 const MATURITY_THRESHOLD = 0.8;
@@ -29,7 +37,8 @@ const MATURITY_MIN_SAMPLE = 10;
 const MATURITY_FALLBACK_WEEKS = 4;
 const CURVE_MAX_WEEKS = 12;
 
-export type Granularity = 'week' | 'day';
+// month (15/dic/2026): meses naturales, todos los dias del mes.
+export type Granularity = 'week' | 'day' | 'month';
 
 // Acumulador interno de un periodo (semana martes-lunes o dia de envio).
 type Acc = {
@@ -145,7 +154,8 @@ export class AcquisitionReportService {
     const granularity: Granularity = query.granularity ?? 'week';
     const groupBy = query.groupBy ?? 'family';
     const { periods, calendarDays, fromDay, toDay } = this.resolvePeriods(granularity, query.from, query.to);
-    const periodOf = (day: string) => (granularity === 'week' ? weekStartOf(day) : sendDayOf(day));
+    const periodOf = (day: string) =>
+      granularity === 'week' ? weekStartOf(day) : granularity === 'month' ? monthStartOf(day) : sendDayOf(day);
     const periodSet = new Set(periods);
     const range = coarseUtcRange(calendarDays[0], toDay);
 
@@ -312,8 +322,8 @@ export class AcquisitionReportService {
       periods: periods.map((p) => ({
         key: p,
         // el lunes (vista diaria) incluye la inversion de sabado y domingo
-        start: granularity === 'week' ? p : addDays(p, -(isMonday(p) ? 2 : 0)),
-        end: granularity === 'week' ? addDays(p, 6) : p,
+        start: granularity === 'day' ? addDays(p, -(isMonday(p) ? 2 : 0)) : p,
+        end: granularity === 'week' ? addDays(p, 6) : granularity === 'month' ? monthEndOf(p) : p,
         status: this.periodStatus(granularity, p, today, maturity.weeks),
       })),
       maturity,
@@ -623,6 +633,17 @@ export class AcquisitionReportService {
   private resolvePeriods(granularity: Granularity, from?: string, to?: string) {
     if (from && !isDateKey(from)) throw new BadRequestException('from no es una fecha válida');
     if (to && !isDateKey(to)) throw new BadRequestException('to no es una fecha válida');
+    if (granularity === 'month') {
+      const toMonth = to ? monthStartOf(to) : currentMonthStart();
+      const fromMonth = from ? monthStartOf(from) : addMonths(toMonth, -(DEFAULT_MONTHS - 1));
+      if (fromMonth > toMonth) throw new BadRequestException('from debe ser anterior a to');
+      const periods = monthsBetween(fromMonth, toMonth);
+      if (periods.length > MAX_MONTHS) {
+        throw new BadRequestException(`El rango no puede superar ${MAX_MONTHS} meses`);
+      }
+      const toDay = monthEndOf(toMonth);
+      return { periods, fromDay: fromMonth, toDay, calendarDays: daysBetween(fromMonth, toDay) };
+    }
     if (granularity === 'week') {
       const { fromWeek, toWeek } = this.resolveWeekRange(from, to);
       const periods = weeksBetween(fromWeek, toWeek);
@@ -657,6 +678,11 @@ export class AcquisitionReportService {
    * pueden llegar aprobaciones. MATURE: ya pasaron `maturityWeeks` semanas.
    */
   private periodStatus(granularity: Granularity, period: string, today: string, maturityWeeks: number) {
+    if (granularity === 'month') {
+      if (period >= monthStartOf(today)) return 'CURRENT' as const;
+      // madura cuando hasta los leads del ultimo dia del mes ya tuvieron el plazo
+      return addDays(monthEndOf(period), 7 * maturityWeeks) <= today ? ('MATURE' as const) : ('IN_PROGRESS' as const);
+    }
     const current = granularity === 'week' ? weekStartOf(today) : sendDayOf(today);
     if (period >= current) return 'CURRENT' as const;
     const reference = granularity === 'week' ? current : today;

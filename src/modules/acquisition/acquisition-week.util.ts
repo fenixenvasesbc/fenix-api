@@ -100,3 +100,39 @@ export function coarseUtcRange(fromDay: string, toDay: string) {
     end: new Date(`${addDays(toDay, 2)}T00:00:00Z`),
   };
 }
+
+// ---- Meses naturales (vista mensual del ROI, 15/dic/2026) -------------------
+
+/** Primer dia del mes natural que contiene `dateKey` (YYYY-MM-01). */
+export function monthStartOf(dateKey: string): string {
+  return `${dateKey.slice(0, 7)}-01`;
+}
+
+/** Ultimo dia del mes natural que contiene `dateKey`. */
+export function monthEndOf(dateKey: string): string {
+  return addDays(addMonths(monthStartOf(dateKey), 1), -1);
+}
+
+/** Suma `months` meses a un inicio de mes (YYYY-MM-01). */
+export function addMonths(monthStart: string, months: number): string {
+  const [y, m] = monthStart.split('-').map(Number);
+  const d = new Date(Date.UTC(y, m - 1 + months, 1));
+  return d.toISOString().slice(0, 10);
+}
+
+/** Mes natural en curso en Europe/Madrid. */
+export function currentMonthStart(now: Date = new Date()): string {
+  return monthStartOf(madridDateKey(now));
+}
+
+/** Inicios de mes desde `fromMonth` hasta `toMonth` (ambos inclusive). */
+export function monthsBetween(fromMonth: string, toMonth: string): string[] {
+  const out: string[] = [];
+  let cursor = fromMonth;
+  // tope defensivo: 10 años de meses
+  for (let i = 0; cursor <= toMonth && i < 120; i += 1) {
+    out.push(cursor);
+    cursor = addMonths(cursor, 1);
+  }
+  return out;
+}
