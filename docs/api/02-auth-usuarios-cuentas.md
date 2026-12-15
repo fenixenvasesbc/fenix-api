@@ -14,6 +14,7 @@ Controlar el acceso a la API, asociar usuarios comerciales a cuentas y permitir 
 | `SALES_MANAGER` | Todo lo de `SALES` (herencia) más gestionar usuarios `SALES`, etiquetas, plantillas y reportes de bocetos. | Comercial + gestión |
 | `DESIGNER` | Trabajar las solicitudes de boceto asignadas. | Solo bocetos |
 | `DESIGNER_MANAGER` | Asignar solicitudes, reportes de bocetos y gestionar usuarios `DESIGNER`. | Solo bocetos |
+| `MARKETING` | Leer el reporte de ROI de campañas (`GET /acquisition/report` y `/report/conversion-lag`). | Solo Dashboard > Campañas / ROI |
 | `FACTORY` | Fichar entrada/salida. | Solo fichaje |
 | `FACTORY_MANAGER` | Clichés y gestión completa de fichaje (empleados, tarifas, festivos, resúmenes). | Clichés y fichaje |
 | `CLICHE_OPERATOR` | Módulo de clichés. | Solo clichés |

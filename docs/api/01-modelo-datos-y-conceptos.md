@@ -19,6 +19,7 @@ Roles:
 | `FACTORY_MANAGER` | Jefe de fábrica: clichés y gestión de fichaje. |
 | `CLICHE_OPERATOR` | Solo módulo de clichés. |
 | `ADMINISTRATION` | Solo módulo de facturación. |
+| `MARKETING` | Solo Dashboard > Campañas / ROI, en lectura. |
 
 Detalle de permisos y herencia de roles en [02](./02-auth-usuarios-cuentas.md).
 

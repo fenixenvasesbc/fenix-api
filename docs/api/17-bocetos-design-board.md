@@ -103,7 +103,7 @@ Una solicitud puede quedar aprobada solo en algunas categorías (por ejemplo, el
 |---|---|---|---|
 | Tablero | `GET /design-board/requests` | Todos | Mes en curso por defecto, filtros del tablero. |
 | Global | `GET /design-board/requests/search/quick?search=` | Todos | Título o instrucciones, cualquier fecha y estado, respetando la visibilidad del rol. Máx. 20 resultados, respuesta ligera, sin paginar (desplegable con debounce en la cabecera). |
-| Archivo | `GET /design-board/requests/archive/search` | `DESIGNER_MANAGER`, `ADMIN` | Solo archivadas, sin límite de fecha. Filtros: `search`, `requestType`, `categoryId`, `createdByUserId`, `assignedUserId`, `country`, `dateFrom`/`dateTo` (sobre `archivedAt`). Paginado (25 por defecto, máx. 100). Cada resultado incluye `approvedVersionAttachments`. Pestaña "Archivo". |
+| Archivo | `GET /design-board/requests/archive/search` | Todos los roles del módulo | `SALES` solo ve sus propios archivados (aunque mande `createdByUserId`); `SALES_MANAGER`, `DESIGNER`, `DESIGNER_MANAGER` y `ADMIN` ven todos. El detalle (`GET requests/:id`) abre cualquier archivado dentro de ese alcance. Solo archivadas, sin límite de fecha. Filtros: `search`, `requestType`, `categoryId`, `createdByUserId`, `assignedUserId`, `country`, `dateFrom`/`dateTo` (sobre `archivedAt`). Paginado (25 por defecto, máx. 100). Cada resultado incluye `approvedVersionAttachments`. Pestaña "Archivo". |
 
 Para `SALES`, el buscador global no devuelve solicitudes en "En revisión".
 
@@ -179,7 +179,7 @@ Pestañas de la SPA:
 | Reportes y estadísticas | `DESIGNER_MANAGER`, `ADMIN`, `SALES_MANAGER` |
 | Informe semanal | `DESIGNER_MANAGER`, `ADMIN`, `SALES_MANAGER` |
 | Por diseñador | `DESIGNER_MANAGER`, `ADMIN` |
-| Archivo | `DESIGNER_MANAGER`, `ADMIN` |
+| Archivo | Todos (`SALES` solo sus propios bocetos) |
 
 ## Tiempo real
 

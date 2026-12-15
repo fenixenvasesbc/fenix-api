@@ -184,7 +184,7 @@ Ver doc 17 para el detalle funcional completo (columnas, SLA, roles, reportes).
 | `GET` | `/design-board/requests` | Todos los roles del módulo | Listar solicitudes (visibilidad por rol). Filtros opcionales para `DESIGNER_MANAGER`/`ADMIN`: `assignedUserId`, `createdByUserId`, `unassignedOnly=true` (solo sin diseñador asignado; prevalece sobre `assignedUserId` si llegan los dos). Para todos: `title`, `month` (`YYYY-MM` o `all`; mes en curso por defecto) y `approvedAllMonths=true` (la columna "Aprobados" muestra todos los aprobados sin archivar de cualquier mes; ver doc 17). |
 | `GET` | `/design-board/requests/:id` | Todos los roles del módulo | Detalle de una solicitud. |
 | `GET` | `/design-board/requests/search/quick` | Todos los roles del módulo | Buscador global de bocetos. |
-| `GET` | `/design-board/requests/archive/search` | `ADMIN`, `DESIGNER_MANAGER` | Buscar en archivados. |
+| `GET` | `/design-board/requests/archive/search` | `ADMIN`, `SALES`, `SALES_MANAGER`, `DESIGNER`, `DESIGNER_MANAGER` | Buscar en archivados (`SALES`: solo los suyos). |
 | `GET` | `/design-board/requests/by-lead/:leadId/latest` | Todos los roles del módulo | Última solicitud de un lead (enlace desde el chat). |
 | `PATCH` | `/design-board/requests/:id` | `ADMIN`, `SALES`/`SALES_MANAGER` (dueña) | Editar título/instrucciones/país/tipo/`categoryIds` (reemplaza el set completo de categorías). |
 | `PATCH` | `/design-board/requests/:id/assign` | `ADMIN`, `DESIGNER_MANAGER` | Asignar/desasignar diseñador. |
@@ -221,10 +221,10 @@ Detalle en [Atribución de captación y ROI semanal de campañas](./19-atribucio
 | `POST`/`PATCH` | `/acquisition/families[/:id]` | `SUPPORT` | Crear/editar familias. |
 | `GET`/`POST` | `/acquisition/templates` | `SUPPORT` | Listar/añadir equivalencias plantilla → familia (añadir reconstruye el histórico). |
 | `PATCH`/`DELETE` | `/acquisition/templates/:id` | `SUPPORT` | Mover/asignar familia; borrar si no tiene toques. |
-| `GET`/`PUT` | `/acquisition/spend` | `ADMIN`, `SUPPORT` | Inversión diaria y objetivo €/mensaje por familia (vigentes desde una fecha). |
+| `GET`/`PUT` | `/acquisition/spend` | `ADMIN`, `SUPPORT` | Objetivo €/mensaje por familia (vigente desde una fecha). La inversión diaria manual sigue en la API, pero la SPA ya no la edita: viene de Meta. |
 | `GET`/`PATCH` | `/acquisition/settings` | `ADMIN`, `SUPPORT` / `SUPPORT` | Etiqueta de presupuesto enviado. |
-| `GET` | `/acquisition/report` | `ADMIN`, `SUPPORT` | Embudo por semana (martes–lunes) o día, por familia o país. |
-| `GET` | `/acquisition/report/conversion-lag` | `ADMIN`, `SUPPORT` | Tiempos de conversión y madurez. |
+| `GET` | `/acquisition/report` | `ADMIN`, `SUPPORT`, `MARKETING` | Embudo por semana (martes–lunes) o día, por familia o país. |
+| `GET` | `/acquisition/report/conversion-lag` | `ADMIN`, `SUPPORT`, `MARKETING` | Tiempos de conversión y madurez. |
 | `GET`/`PATCH` | `/acquisition/meta/settings` | `ADMIN`, `SUPPORT` / `SUPPORT` | Configuración de Meta Ads (cuenta publicitaria; el token no se expone). |
 | `GET` | `/acquisition/meta/campaigns` | `ADMIN`, `SUPPORT` | Campañas de Meta con estado efectivo y vínculo a familia. |
 | `POST`/`PATCH`/`DELETE` | `/acquisition/meta/campaigns[/:id]` | `SUPPORT` | Vincular campañas de Meta a familias. |

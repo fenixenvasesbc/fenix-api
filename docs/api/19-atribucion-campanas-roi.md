@@ -25,7 +25,7 @@ Ese endpoint solo lo usa n8n. Los envíos manuales desde Fenix (OutboundService 
 | Presupuesto | Primera asignación al lead de la etiqueta configurada como "Presupuesto enviado" (`LeadLabelAssignment.assignedAt`), atribuida igual: último toque anterior. Cuenta en el periodo de entrada del lead. |
 | Semana | **Martes a lunes** (`Europe/Madrid`) del toque atribuido = semana de entrada del lead. n8n solo envía de lunes a viernes y los leads del fin de semana se contactan el lunes, que cierra la semana. Clave = el martes. |
 | Día | Día de envío del toque: mar, mié, jue, vie y lun. Sábado y domingo se agregan al lunes siguiente. |
-| Inversión | Importe **diario** por familia, vigente desde su fecha hasta el siguiente cambio. Se aplica a todos los días naturales (también fin de semana). Inversión de un periodo = suma de sus días (el lunes de la vista diaria incluye sábado y domingo). |
+| Inversión | Desde el primer día con gasto sincronizado de Meta (`CampaignDailySpend`, 06/dic/2026): suma del gasto real de las campañas de la familia ese día (sin dato = sin inversión ese día; familias sin campaña en Meta quedan sin inversión). Antes de esa fecha: importe **diario** manual por familia, vigente desde su fecha hasta el siguiente cambio. Ambos cubren todos los días naturales; inversión de un periodo = suma de sus días (el lunes de la vista diaria incluye sábado y domingo). |
 | Objetivo €/mensaje | Por familia, con historial por fecha. Cada lead toma el objetivo vigente el día de su entrada; el del periodo es la media ponderada por mensajes (sin mensajes, la media de los objetivos de sus días de envío). €/mensaje real > objetivo = rojo; ≤ = verde. |
 | Sin toque previo | Si el lead no tiene ningún toque anterior a su primera BOCETO, no se atribuye. |
 
@@ -78,8 +78,8 @@ Se ejecuta en la migración `20261122180000_acquisition_by_template` para las pl
 | PUT | `/acquisition/spend` | ADMIN, SUPPORT | `{ date, items: [{ familyId, dailyAmountCents?, targetCentsPerLead? }] }`. Campo omitido = sin cambios; solo se guarda (desde `date`) lo que difiere de lo vigente. `targetCentsPerLead: null` quita el objetivo. |
 | GET | `/acquisition/settings` | ADMIN, SUPPORT | Etiqueta de presupuesto configurada. |
 | PATCH | `/acquisition/settings` | SUPPORT | `{ quoteLabelCode \| null }`. |
-| GET | `/acquisition/report?granularity=week\|day&from&to&groupBy=family\|country` | ADMIN, SUPPORT | Embudo por periodo. `week`: semanas martes–lunes, por defecto las últimas 8 (máx. 104). `day`: días de envío, por defecto la semana actual (máx. 92 días). Sustituye a `/report/weekly`. |
-| GET | `/acquisition/report/conversion-lag?from&to` | ADMIN, SUPPORT | Tiempos de conversión. Por defecto las últimas 26 semanas. |
+| GET | `/acquisition/report?granularity=week\|day&from&to&groupBy=family\|country` | ADMIN, SUPPORT, MARKETING | Embudo por periodo. `week`: semanas martes–lunes, por defecto las últimas 8 (máx. 104). `day`: días de envío, por defecto la semana actual (máx. 92 días). Sustituye a `/report/weekly`. |
+| GET | `/acquisition/report/conversion-lag?from&to` | ADMIN, SUPPORT, MARKETING | Tiempos de conversión. Por defecto las últimas 26 semanas. |
 
 El catálogo es exclusivo de SUPPORT: la herencia de roles SUPPORT→ADMIN es unidireccional (mismo criterio que `LabelMessageRule`).
 
@@ -114,7 +114,7 @@ Primera respuesta: el primer mensaje entrante anterior al boceto y, si el lead t
 
 ## UI (Fenix-SPA)
 
-- **Dashboard > Campañas / ROI** (ADMIN y SUPPORT): botones Semanal / Diaria y flechas por semana (martes–lunes; por defecto la última cerrada). Resumen del periodo (inversión total, mensajes, €/mensaje frente al objetivo, presupuestos, bocetos, aprobados); detalle por familia o país con mensajes, inversión, €/mensaje (rojo/verde), objetivo, presupuestos, % msg→presupuesto, bocetos, % msg→boceto, €/boceto, aprobados, % boceto→aprobado y €/aprobado; evolución por semana o día de la métrica elegida; diálogo "Inversión y objetivos" (importe diario y objetivo por familia a partir de una fecha, precargados; solo se guarda lo que cambia); tiempos de conversión.
+- **Dashboard > Campañas / ROI** (ADMIN y SUPPORT; MARKETING en lectura, sin el diálogo de objetivos y sin el resto del Dashboard): botones Semanal / Diaria y flechas por semana (martes–lunes; por defecto la última cerrada). Resumen del periodo (inversión total, mensajes, €/mensaje frente al objetivo, presupuestos, bocetos, aprobados); detalle por familia o país con mensajes, inversión, €/mensaje (rojo/verde), objetivo, presupuestos, % msg→presupuesto, bocetos, % msg→boceto, €/boceto, aprobados, % boceto→aprobado y €/aprobado; evolución por semana o día de la métrica elegida; diálogo "Objetivos" (objetivo €/mensaje por familia a partir de una fecha, precargado; solo se guarda lo que cambia; la inversión ya no se edita, viene de Meta); tiempos de conversión.
 - **Configuración > Campañas y familias** (solo SUPPORT): etiqueta de presupuesto enviado; familias (crear, editar, activar) y equivalencias plantilla → familia (añadir con recuperación del histórico, asignar pendientes, mover, borrar si no tiene datos). Meta Ads (ADR-009): estado de la cuenta/token configurados y botón "Sincronizar ahora".
 
 ## ADR-009: integración con Meta Ads — Fase 1 (sincronizar gasto real)
@@ -125,7 +125,7 @@ Objetivo: sincronizar la inversión real de Meta Ads y, en fases posteriores, ge
 
 - `MetaAdsSettings` (fila única `id="default"`): `adAccountId`, `accessTokenEncrypted`/`accessTokenHint` (el token de System User de Meta se cifra con `CredentialCryptoService`, la misma pieza que ya cifra las credenciales de YCloud — nunca se guarda ni se devuelve en claro), `syncEnabled` (empieza en `false`), `lastSyncedAt`, `lastSyncError`.
 - `MetaCampaignMapping`: catálogo campaña de Meta → familia (análogo a `AcquisitionTemplate`). Pedido del usuario, 06/dic/2026: **una campaña de Meta corresponde a una única familia**.
-- `CampaignDailySpend`: gasto real diario por campaña (`spendCents`, `impressions`, `clicks`), con `@@unique([mappingId, date])`. Pensado para tener prioridad sobre el importe manual "vigente desde" de `FamilySpendRate` cuando exista un dato real para ese día — **esa prioridad todavía no está conectada en `AcquisitionReportService`/`AcquisitionSpendService`**, queda para cuando haya datos reales que conciliar.
+- `CampaignDailySpend`: gasto real diario por campaña (`spendCents`, `impressions`, `clicks`), con `@@unique([mappingId, date])`. Pensado para tener prioridad sobre el importe manual "vigente desde" de `FamilySpendRate` cuando exista un dato real para ese día — conectada en `AcquisitionReportService` el 15/dic/2026: desde el primer día con datos de Meta el reporte usa solo el gasto real (ver regla "Inversión").
 
 ### Sincronización (`MetaAdsSyncService`)
 
@@ -153,7 +153,7 @@ Aunque la cuenta de anuncios sea propia, Meta exige una app propia en Meta for D
 ### Pendiente (no implementado en esta fase)
 
 - UI en Fenix-SPA para el catálogo de campaña→familia (tabla de `MetaCampaignMapping`, alta/edición/borrado) y para `onlyActiveInMeta` (ocultar inactivas, ordenar por precio del mensaje). Lo único agregado hasta ahora (08/dic/2026) es el botón "Sincronizar ahora" en Configuración > Campañas y familias (`MetaSyncSetting` en `acquisition-catalog-panel.tsx`), que muestra el estado de la cuenta/token configurados y dispara `POST /acquisition/meta/sync` sin esperar al cron. Dashboard > Campañas/ROI: mostrar el gasto real cuando exista.
-- Conectar `CampaignDailySpend` como fuente prioritaria en los reportes (`AcquisitionReportService`) y en el formulario de inversión (`AcquisitionSpendService`).
+- ~~Conectar `CampaignDailySpend` como fuente prioritaria en los reportes~~ (hecho 15/dic/2026; el formulario manual de inversión se retiró de la SPA).
 - Fase 2 (gestión: pausar/reanudar, presupuesto) y Fase 3 (optimización automática) — ver `claude/adr-009-integracion-meta-ads.md`.
 
 
