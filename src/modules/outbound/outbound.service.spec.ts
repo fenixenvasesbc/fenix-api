@@ -194,6 +194,96 @@ describe('OutboundService.sendTemplateMessage con headerMediaOverride', () => {
     );
   });
 
+  // 16/dic/2026: el reenvio de bocetos sube antes el archivo a WhatsApp y
+  // pasa su id; la cabecera va por id (Meta no descarga de nuestro
+  // servidor), pero el Message sigue guardando el link para la bandeja.
+  it('con providerMediaId envia la cabecera por id y sigue guardando el link en el Message', async () => {
+    await service.sendTemplateMessage({
+      accountId,
+      leadId,
+      clientRequestId: 'design_request_forward_template:attachment-id-1',
+      templateName: 'boceto_jpg2',
+      headerMediaOverride: {
+        url: 'https://media.fenix/attachment-1.jpg',
+        fileName: 'boceto-vasos.jpg',
+        providerMediaId: 'wa-media-1',
+      },
+    });
+
+    expect(ycloud.sendTemplateMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        components: [
+          { type: 'header', parameters: [{ type: 'image', image: { id: 'wa-media-1' } }] },
+        ],
+      }),
+    );
+    expect(prisma.message.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          mediaUrl: 'https://media.fenix/attachment-1.jpg',
+          fileName: 'boceto-vasos.jpg',
+        }),
+      }),
+    );
+  });
+
+  it('cabecera de documento por id conserva el nombre del archivo', async () => {
+    ycloud.listWhatsappTemplates.mockResolvedValueOnce([
+      {
+        name: 'boceto_pdf',
+        language: 'es_ES',
+        components: [{ type: 'HEADER', format: 'DOCUMENT', example: { header_handle: ['x'] } }],
+      },
+    ]);
+
+    await service.sendTemplateMessage({
+      accountId,
+      leadId,
+      clientRequestId: 'design_request_forward_template:attachment-pdf-1',
+      templateName: 'boceto_pdf',
+      headerMediaOverride: {
+        url: 'https://media.fenix/attachment-1.pdf',
+        fileName: 'boceto.pdf',
+        providerMediaId: 'wa-media-2',
+      },
+    });
+
+    expect(ycloud.sendTemplateMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        components: [
+          {
+            type: 'header',
+            parameters: [
+              { type: 'document', document: { id: 'wa-media-2', filename: 'boceto.pdf' } },
+            ],
+          },
+        ],
+      }),
+    );
+  });
+
+  it('con providerMediaId vacio usa el link', async () => {
+    await service.sendTemplateMessage({
+      accountId,
+      leadId,
+      clientRequestId: 'design_request_forward_template:attachment-blank-1',
+      templateName: 'boceto_jpg2',
+      headerMediaOverride: {
+        url: 'https://media.fenix/attachment-1.jpg',
+        fileName: 'boceto-vasos.jpg',
+        providerMediaId: '   ',
+      },
+    });
+
+    expect(ycloud.sendTemplateMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        components: [
+          { type: 'header', parameters: [{ type: 'image', image: { link: 'https://media.fenix/attachment-1.jpg' } }] },
+        ],
+      }),
+    );
+  });
+
   it('sin headerMediaOverride (plantilla normal) no guarda mediaUrl en el Message', async () => {
     await service.sendTemplateMessage({
       accountId,

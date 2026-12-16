@@ -138,6 +138,10 @@ El tablero filtra por mes de creación (`month=YYYY-MM`, mes en curso por defect
 - Ventana de 24 h abierta: se envía como mensaje de media libre.
 - Ventana cerrada: plantilla según tipo de archivo (`boceto_jpg2` imagen, `boceto_pdf` documento) con el archivo real como cabecera. El archivo real se guarda en el `Message`, así la bandeja de Fenix muestra el archivo enviado y no la imagen de ejemplo de la plantilla (imagen, vídeo o enlace descargable según el formato).
 - Marca `forwardedToLeadAt` en el adjunto y, si la tarjeta está en "Terminado", aplica `BOCETO_ENVIADO`.
+- **Subida previa a WhatsApp** (desde el 16/dic/2026): antes de enviar, el archivo se lee del disco (`MessageMediaService.getLocalMedia`) y se sube con `YcloudService.uploadMedia`. El mensaje (o la cabecera de la plantilla) va con el **id** del archivo en vez del link, así Meta no tiene que descargarlo de `api.fenixcrm.site`. El `Message` sigue guardando el link para la bandeja.
+  - Solo para tipos que admite la subida de WhatsApp: `image/jpeg`, `image/png`, PDF, Office y texto. El resto (webp, PSD, vídeo, audio…) va por link.
+  - Si la subida falla (archivo ausente, cuenta sin teléfono, error de YCloud, respuesta sin id), se registra un aviso y se envía por link: el reenvío no se rompe.
+  - Motivo: con el link, Meta tardaba a veces minutos en descargar el archivo (en los últimos 30 días, 14 de 74 reenvíos tardaron más de 1 min en pasar a "enviado"; máximo 5 min 38 s). Fenix lo servía al instante.
 
 ## "En revisión": tarjeta visible, detalle bloqueado para SALES
 

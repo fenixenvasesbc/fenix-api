@@ -45,6 +45,17 @@ type TemplateHeaderMedia = {
   format: 'IMAGE' | 'VIDEO' | 'DOCUMENT';
   url: string;
   fileName?: string | null;
+  // ID de un archivo ya subido a WhatsApp (YCloud uploadMedia). Si viene,
+  // la cabecera se envia por id en vez de por link: Meta no tiene que
+  // descargar el archivo de nuestro servidor (ver forwardAttachment() en
+  // DesignBoardService). `url` se sigue usando para la bandeja de Fenix.
+  providerMediaId?: string | null;
+};
+
+type HeaderMediaOverride = {
+  url: string;
+  fileName?: string | null;
+  providerMediaId?: string | null;
 };
 
 @Injectable()
@@ -137,7 +148,7 @@ export class OutboundService {
     // envio puntual, en vez de usar el ejemplo registrado en la plantilla
     // en YCloud/Meta. Lo usa, por ejemplo, "Reenviar al lead" desde el
     // tablero de bocetos para inyectar el jpg/pdf real de la solicitud.
-    headerMediaOverride?: { url: string; fileName?: string | null } | null;
+    headerMediaOverride?: HeaderMediaOverride | null;
   }) {
     const {
       accountId,
@@ -900,7 +911,7 @@ export class OutboundService {
     accountId: string;
     templateName: string;
     languageCode: string;
-    headerMediaOverride?: { url: string; fileName?: string | null } | null;
+    headerMediaOverride?: HeaderMediaOverride | null;
   }): Promise<unknown[] | undefined> {
     const templates = await this.ycloudService.listWhatsappTemplates({
       accountId: input.accountId,
@@ -933,6 +944,7 @@ export class OutboundService {
           format: headerFormat,
           url: input.headerMediaOverride.url,
           fileName: input.headerMediaOverride.fileName ?? null,
+          providerMediaId: input.headerMediaOverride.providerMediaId ?? null,
         }
       : this.extractHeaderMedia(template.components);
 
@@ -951,24 +963,29 @@ export class OutboundService {
   }
 
   private buildHeaderMediaParameter(media: TemplateHeaderMedia) {
+    const providerMediaId = media.providerMediaId?.trim();
+    const reference = providerMediaId
+      ? { id: providerMediaId }
+      : { link: media.url };
+
     if (media.format === 'IMAGE') {
       return {
         type: 'image',
-        image: { link: media.url },
+        image: reference,
       };
     }
 
     if (media.format === 'VIDEO') {
       return {
         type: 'video',
-        video: { link: media.url },
+        video: reference,
       };
     }
 
     return {
       type: 'document',
       document: {
-        link: media.url,
+        ...reference,
         ...(media.fileName ? { filename: media.fileName } : {}),
       },
     };

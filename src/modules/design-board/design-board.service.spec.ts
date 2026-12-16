@@ -9,6 +9,8 @@ import { ChatEventsService } from '../chat-events/chat-events.service';
 import { ChatPolicyService } from '../outbound/chat-policy.service';
 import { DesignRequestCategoriesService } from '../design-request-categories/design-request-categories.service';
 import { EventEmitter2 } from '@nestjs/event-emitter';
+import { MessageMediaService } from '../message-media/message-media.service';
+import { YcloudService } from '../ycloud/ycloud.service';
 import { SYSTEM_LABEL_CODES } from 'src/common/constants/lead-labels';
 import { DesignBoardService, AuthUser } from './design-board.service';
 import {
@@ -107,10 +109,13 @@ describe('DesignBoardService', () => {
     user: { findUnique: jest.Mock; findMany: jest.Mock };
     lead: { findUnique: jest.Mock };
     message: { findUnique: jest.Mock };
+    account: { findUnique: jest.Mock };
     $transaction: jest.Mock;
   };
   let leadsService: { setLabel: jest.Mock; removeLabel: jest.Mock };
-  let outboundService: { sendMediaMessage: jest.Mock };
+  let outboundService: { sendMediaMessage: jest.Mock; sendTemplateMessage: jest.Mock };
+  let messageMedia: { getLocalMedia: jest.Mock };
+  let ycloudService: { uploadMedia: jest.Mock };
   let businessDaysService: {
     loadHolidaySet: jest.Mock;
     computeBusinessDueAt: jest.Mock;
@@ -188,6 +193,11 @@ describe('DesignBoardService', () => {
       user: { findUnique: jest.fn(), findMany: jest.fn().mockResolvedValue([]) },
       lead: { findUnique: jest.fn() },
       message: { findUnique: jest.fn() },
+      // forwardAttachment() lee el telefono de la cuenta para subir el
+      // adjunto a WhatsApp antes de reenviarlo (16/dic/2026).
+      account: {
+        findUnique: jest.fn().mockResolvedValue({ phoneE164: '+34600000000' }),
+      },
       // Igual que Prisma: $transaction acepta una funcion (transaccion
       // interactiva, recibe `tx`) o un array de operaciones ya creadas
       // (transaccion por lotes, resuelve con sus resultados en orden).
@@ -200,7 +210,20 @@ describe('DesignBoardService', () => {
       setLabel: jest.fn().mockResolvedValue({}),
       removeLabel: jest.fn().mockResolvedValue({}),
     };
-    outboundService = { sendMediaMessage: jest.fn().mockResolvedValue({ id: 'msg-1' }) };
+    outboundService = {
+      sendMediaMessage: jest.fn().mockResolvedValue({ id: 'msg-1' }),
+      sendTemplateMessage: jest.fn().mockResolvedValue({ id: 'msg-tpl-1' }),
+    };
+    // Subida previa del adjunto a WhatsApp (16/dic/2026): por defecto el
+    // archivo existe en disco y YCloud devuelve un id.
+    messageMedia = {
+      getLocalMedia: jest.fn().mockResolvedValue({
+        buffer: Buffer.from('pdf'),
+        size: 3,
+        mimeType: 'application/pdf',
+      }),
+    };
+    ycloudService = { uploadMedia: jest.fn().mockResolvedValue({ id: 'wa-media-1' }) };
     businessDaysService = {
       loadHolidaySet: jest.fn().mockResolvedValue(new Set<string>()),
       computeBusinessDueAt: jest
@@ -230,6 +253,8 @@ describe('DesignBoardService', () => {
         { provide: ChatPolicyService, useValue: chatPolicyService },
         { provide: DesignRequestCategoriesService, useValue: designRequestCategories },
         { provide: EventEmitter2, useValue: eventEmitter },
+        { provide: MessageMediaService, useValue: messageMedia },
+        { provide: YcloudService, useValue: ycloudService },
       ],
     }).compile();
 
@@ -3445,6 +3470,195 @@ describe('DesignBoardService', () => {
       const result = await service.forwardAttachment(SALES, 'req-1', 'att-1');
 
       expect(result).toEqual({ id: 'msg-1' });
+    });
+
+    // 16/dic/2026: reenviando solo el link, Meta tardaba hasta 5 min en
+    // venir a descargar el archivo de nuestro servidor. Ahora se sube antes
+    // a WhatsApp y se envia el id; si algo falla, se envia por link.
+    describe('subida previa del archivo a WhatsApp', () => {
+      function pdfAttachment(overrides: Record<string, unknown> = {}) {
+        return {
+          id: 'att-1',
+          mediaUrl: 'https://api.fenix/media-files/acc/2026/12/upload-1.pdf',
+          mediaStorageKey: 'acc/2026/12/upload-1.pdf',
+          mimeType: 'application/pdf',
+          fileName: 'Vaso 8 Onzas.pdf',
+          sizeBytes: 299066,
+          ...overrides,
+        };
+      }
+
+      beforeEach(() => {
+        prisma.designRequest.findUnique.mockResolvedValue(reviewRequest());
+        prisma.designRequestAttachment.update.mockResolvedValue({});
+      });
+
+      it('sube el PDF del disco a YCloud y lo envia por id, manteniendo el link para la bandeja', async () => {
+        prisma.designRequestAttachment.findFirst.mockResolvedValue(pdfAttachment());
+
+        await service.forwardAttachment(SALES, 'req-1', 'att-1');
+
+        expect(prisma.account.findUnique).toHaveBeenCalledWith({
+          where: { id: 'account-1' },
+          select: { phoneE164: true },
+        });
+        expect(messageMedia.getLocalMedia).toHaveBeenCalledWith('acc/2026/12/upload-1.pdf');
+        expect(ycloudService.uploadMedia).toHaveBeenCalledWith({
+          accountId: 'account-1',
+          phoneNumber: '+34600000000',
+          file: {
+            buffer: Buffer.from('pdf'),
+            originalname: 'Vaso 8 Onzas.pdf',
+            mimetype: 'application/pdf',
+            size: 3,
+          },
+        });
+        expect(outboundService.sendMediaMessage).toHaveBeenCalledWith({
+          accountId: 'account-1',
+          leadId: 'lead-1',
+          clientRequestId: 'design_request_forward:att-1',
+          type: 'document',
+          mediaUrl: 'https://api.fenix/media-files/acc/2026/12/upload-1.pdf',
+          providerMediaId: 'wa-media-1',
+          mediaStorageKey: 'acc/2026/12/upload-1.pdf',
+          mediaSizeBytes: 299066,
+          caption: null,
+          fileName: 'Vaso 8 Onzas.pdf',
+        });
+      });
+
+      it('sube tambien las imagenes jpg/png', async () => {
+        prisma.designRequestAttachment.findFirst.mockResolvedValue(
+          pdfAttachment({ mimeType: 'image/jpeg', fileName: 'boceto.jpg', mediaStorageKey: 'acc/boceto.jpg' }),
+        );
+
+        await service.forwardAttachment(SALES, 'req-1', 'att-1');
+
+        expect(ycloudService.uploadMedia).toHaveBeenCalledTimes(1);
+        expect(outboundService.sendMediaMessage).toHaveBeenCalledWith(
+          expect.objectContaining({ type: 'image', providerMediaId: 'wa-media-1' }),
+        );
+      });
+
+      it('usa el nombre del archivo en disco si el adjunto no tiene fileName', async () => {
+        prisma.designRequestAttachment.findFirst.mockResolvedValue(
+          pdfAttachment({ fileName: null }),
+        );
+
+        await service.forwardAttachment(SALES, 'req-1', 'att-1');
+
+        expect(ycloudService.uploadMedia).toHaveBeenCalledWith(
+          expect.objectContaining({
+            file: expect.objectContaining({ originalname: 'upload-1.pdf' }),
+          }),
+        );
+      });
+
+      it('si YCloud falla al subir, envia por link sin romper el reenvio', async () => {
+        prisma.designRequestAttachment.findFirst.mockResolvedValue(pdfAttachment());
+        ycloudService.uploadMedia.mockRejectedValueOnce(new Error('YCLOUD uploadMedia failed: 500'));
+        const warn = jest.spyOn((service as any).logger, 'warn').mockImplementation(() => undefined);
+
+        const result = await service.forwardAttachment(SALES, 'req-1', 'att-1');
+
+        expect(outboundService.sendMediaMessage).toHaveBeenCalledWith(
+          expect.objectContaining({
+            mediaUrl: 'https://api.fenix/media-files/acc/2026/12/upload-1.pdf',
+            providerMediaId: null,
+          }),
+        );
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('att-1'));
+        expect(result).toEqual({ id: 'msg-1' });
+      });
+
+      it('si el archivo ya no esta en disco, envia por link', async () => {
+        prisma.designRequestAttachment.findFirst.mockResolvedValue(pdfAttachment());
+        messageMedia.getLocalMedia.mockRejectedValueOnce(new Error('ENOENT'));
+        jest.spyOn((service as any).logger, 'warn').mockImplementation(() => undefined);
+
+        await service.forwardAttachment(SALES, 'req-1', 'att-1');
+
+        expect(ycloudService.uploadMedia).not.toHaveBeenCalled();
+        expect(outboundService.sendMediaMessage).toHaveBeenCalledWith(
+          expect.objectContaining({ providerMediaId: null }),
+        );
+      });
+
+      it('si YCloud responde sin id, envia por link', async () => {
+        prisma.designRequestAttachment.findFirst.mockResolvedValue(pdfAttachment());
+        ycloudService.uploadMedia.mockResolvedValueOnce({});
+
+        await service.forwardAttachment(SALES, 'req-1', 'att-1');
+
+        expect(outboundService.sendMediaMessage).toHaveBeenCalledWith(
+          expect.objectContaining({ providerMediaId: null }),
+        );
+      });
+
+      it('si la cuenta no tiene telefono, no sube y envia por link', async () => {
+        prisma.designRequestAttachment.findFirst.mockResolvedValue(pdfAttachment());
+        prisma.account.findUnique.mockResolvedValueOnce({ phoneE164: null });
+
+        await service.forwardAttachment(SALES, 'req-1', 'att-1');
+
+        expect(ycloudService.uploadMedia).not.toHaveBeenCalled();
+        expect(outboundService.sendMediaMessage).toHaveBeenCalledWith(
+          expect.objectContaining({ providerMediaId: null }),
+        );
+      });
+
+      it.each([
+        ['sin archivo en disco (mediaStorageKey null)', { mediaStorageKey: null }],
+        ['sin mimeType', { mimeType: null }],
+        ['tipo que WhatsApp no admite en la subida (webp)', { mimeType: 'image/webp' }],
+        ['video', { mimeType: 'video/mp4' }],
+      ])('no intenta subir %s y envia por link', async (_label, overrides) => {
+        prisma.designRequestAttachment.findFirst.mockResolvedValue(pdfAttachment(overrides));
+
+        await service.forwardAttachment(SALES, 'req-1', 'att-1');
+
+        expect(messageMedia.getLocalMedia).not.toHaveBeenCalled();
+        expect(ycloudService.uploadMedia).not.toHaveBeenCalled();
+        expect(outboundService.sendMediaMessage).toHaveBeenCalledWith(
+          expect.objectContaining({ providerMediaId: null }),
+        );
+      });
+
+      it('con la ventana de 24 h cerrada, pasa el id a la cabecera de la plantilla', async () => {
+        prisma.designRequestAttachment.findFirst.mockResolvedValue(pdfAttachment());
+        chatPolicyService.getPolicy.mockResolvedValueOnce({ isCustomerWindowOpen: false });
+
+        const result = await service.forwardAttachment(SALES, 'req-1', 'att-1');
+
+        expect(outboundService.sendMediaMessage).not.toHaveBeenCalled();
+        expect(outboundService.sendTemplateMessage).toHaveBeenCalledWith({
+          accountId: 'account-1',
+          leadId: 'lead-1',
+          clientRequestId: 'design_request_forward_template:att-1',
+          templateName: 'boceto_pdf',
+          headerMediaOverride: {
+            url: 'https://api.fenix/media-files/acc/2026/12/upload-1.pdf',
+            fileName: 'Vaso 8 Onzas.pdf',
+            providerMediaId: 'wa-media-1',
+          },
+        });
+        expect(result).toEqual({ id: 'msg-tpl-1' });
+      });
+
+      it('con la ventana cerrada y la subida fallida, la plantilla va por link', async () => {
+        prisma.designRequestAttachment.findFirst.mockResolvedValue(pdfAttachment());
+        chatPolicyService.getPolicy.mockResolvedValueOnce({ isCustomerWindowOpen: false });
+        ycloudService.uploadMedia.mockRejectedValueOnce(new Error('timeout'));
+        jest.spyOn((service as any).logger, 'warn').mockImplementation(() => undefined);
+
+        await service.forwardAttachment(SALES, 'req-1', 'att-1');
+
+        expect(outboundService.sendTemplateMessage).toHaveBeenCalledWith(
+          expect.objectContaining({
+            headerMediaOverride: expect.objectContaining({ providerMediaId: null }),
+          }),
+        );
+      });
     });
   });
 });

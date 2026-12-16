@@ -19,6 +19,8 @@ import { OutboundService } from '../outbound/outbound.service';
 import { ChatPolicyService } from '../outbound/chat-policy.service';
 import { BusinessDaysService } from 'src/common/business-days/business-days.service';
 import { ChatEventsService } from '../chat-events/chat-events.service';
+import { MessageMediaService } from '../message-media/message-media.service';
+import { YcloudService } from '../ycloud/ycloud.service';
 import { DesignRequestCategoriesService } from '../design-request-categories/design-request-categories.service';
 import { withLeadDisplayName } from 'src/common/utils/lead-name';
 // Resuelve el mismo 'nombre a mostrar' que usa el resto de la app (para
@@ -104,6 +106,10 @@ export class DesignBoardService {
     // quien decide a quien avisar y como es DesignRequestNotificationsListener
     // (src/modules/notifications/listeners), no este archivo.
     private readonly eventEmitter: EventEmitter2,
+    // 16/dic/2026: para subir el boceto a WhatsApp antes de reenviarlo
+    // (ver prepareProviderMediaId()).
+    private readonly messageMedia: MessageMediaService,
+    private readonly ycloudService: YcloudService,
   ) {}
 
   // Pedido explicito del usuario, 27/oct/2026: las 3 etiquetas que
@@ -2062,6 +2068,18 @@ export class DesignBoardService {
       request.leadId,
     );
 
+    // 16/dic/2026: retrasos de hasta 5 min en el reenvio. Enviando solo el
+    // link, Meta tiene que venir a descargar el archivo de nuestro servidor
+    // y a veces tarda minutos en hacerlo (comprobado en el log del proxy:
+    // YCloud acepta al instante, Meta descarga ~3 min despues y marca
+    // "sent" 2 s mas tarde). Subiendo antes el archivo a WhatsApp y
+    // enviando su id, Meta ya lo tiene. Si la subida falla, null y se
+    // envia por link como antes: el reenvio nunca se rompe por esto.
+    const providerMediaId = await this.prepareProviderMediaId(
+      request.accountId,
+      attachment,
+    );
+
     const sent = policy.isCustomerWindowOpen
       ? await this.outboundService.sendMediaMessage({
           accountId: request.accountId,
@@ -2069,12 +2087,18 @@ export class DesignBoardService {
           clientRequestId: `design_request_forward:${attachment.id}`,
           type: mediaType,
           mediaUrl: attachment.mediaUrl,
+          providerMediaId,
           mediaStorageKey: attachment.mediaStorageKey ?? null,
           mediaSizeBytes: attachment.sizeBytes ?? null,
           caption: null,
           fileName: attachment.fileName ?? null,
         })
-      : await this.forwardAttachmentViaTemplate(request, attachment, mediaType);
+      : await this.forwardAttachmentViaTemplate(
+          request,
+          attachment,
+          mediaType,
+          providerMediaId,
+        );
 
     await this.prisma.designRequestAttachment.update({
       where: { id: attachment.id },
@@ -2197,6 +2221,7 @@ export class DesignBoardService {
       fileName: string | null;
     },
     mediaType: 'image' | 'audio' | 'video' | 'document',
+    providerMediaId: string | null = null,
   ) {
     if (mediaType !== 'image' && mediaType !== 'document') {
       throw new BadRequestException(
@@ -2225,6 +2250,7 @@ export class DesignBoardService {
       headerMediaOverride: {
         url: attachment.mediaUrl,
         fileName: attachment.fileName ?? null,
+        providerMediaId,
       },
     });
   }
@@ -3244,6 +3270,78 @@ export class DesignBoardService {
   // perder el historial de aprobaciones automáticas anteriores a esta
   // fecha; no se escribe mas.
   // -------------------------------------------------------------
+
+  // Tipos que el endpoint de subida de WhatsApp acepta y que el reenvio
+  // manda como imagen o documento (mismo criterio que
+  // MediaUploadService.uploadToYcloud). El resto (webp, psd, video,
+  // audio...) sigue yendo por link, como antes.
+  private static readonly PROVIDER_UPLOAD_MIME_TYPES = new Set([
+    'image/jpeg',
+    'image/png',
+    'text/plain',
+    'application/pdf',
+    'application/msword',
+    'application/vnd.ms-excel',
+    'application/vnd.ms-powerpoint',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  ]);
+
+  // Sube el adjunto (guardado en nuestro disco) a WhatsApp via YCloud y
+  // devuelve el id del archivo. Nunca lanza: ante cualquier fallo (sin
+  // archivo local, tipo no admitido, cuenta sin telefono, error de YCloud)
+  // devuelve null y el reenvio sigue por link.
+  private async prepareProviderMediaId(
+    accountId: string,
+    attachment: {
+      id: string;
+      mediaStorageKey?: string | null;
+      mimeType?: string | null;
+      fileName?: string | null;
+    },
+  ): Promise<string | null> {
+    const storageKey = attachment.mediaStorageKey?.trim();
+    const mimeType = attachment.mimeType?.trim().toLowerCase();
+    if (
+      !storageKey ||
+      !mimeType ||
+      !DesignBoardService.PROVIDER_UPLOAD_MIME_TYPES.has(mimeType)
+    ) {
+      return null;
+    }
+
+    try {
+      const account = await this.prisma.account.findUnique({
+        where: { id: accountId },
+        select: { phoneE164: true },
+      });
+      if (!account?.phoneE164) return null;
+
+      const local = await this.messageMedia.getLocalMedia(storageKey);
+      const response = await this.ycloudService.uploadMedia({
+        accountId,
+        phoneNumber: account.phoneE164,
+        file: {
+          buffer: local.buffer,
+          originalname:
+            attachment.fileName?.trim() || storageKey.split('/').pop()!,
+          mimetype: mimeType,
+          size: local.size,
+        } as Express.Multer.File,
+      });
+
+      const id = (response as { id?: unknown } | null)?.id;
+      return typeof id === 'string' && id.trim() ? id.trim() : null;
+    } catch (error) {
+      this.logger.warn(
+        `forwardAttachment: no se pudo subir el adjunto ${attachment.id} a WhatsApp, se envia por link: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+      return null;
+    }
+  }
 
   private mapMimeTypeToOutboundMediaType(
     mimeType: string | null,
