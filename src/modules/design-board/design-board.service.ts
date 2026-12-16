@@ -1130,18 +1130,27 @@ export class DesignBoardService {
   async getRequestDetail(user: AuthUser, id: string) {
     // 15/dic/2026: ademas de lo visible en el tablero, cualquier boceto
     // archivado dentro del alcance del archivo (ver archiveScopeWhere).
+    //
+    // 16/dic/2026 (bug): Prisma descarta un `{}` dentro de OR en vez de
+    // tratarlo como "sin restriccion". Para ADMIN/DESIGNER_MANAGER
+    // (visibilidad = {}) el OR quedaba solo con "archivado" y el detalle de
+    // cualquier boceto activo daba 404. Si la visibilidad no restringe nada,
+    // no hace falta el OR.
+    const visibility = this.visibilityWhere(user);
     const archiveScope = this.archiveScopeWhere(user);
-    const where: Prisma.DesignRequestWhereInput = archiveScope
-      ? {
-          id,
-          deletedAt: null,
-          OR: [this.visibilityWhere(user), { archivedAt: { not: null }, ...archiveScope }],
-        }
-      : {
-          id,
-          deletedAt: null,
-          ...this.visibilityWhere(user),
-        };
+    const unrestricted = Object.keys(visibility).length === 0;
+    const where: Prisma.DesignRequestWhereInput =
+      archiveScope && !unrestricted
+        ? {
+            id,
+            deletedAt: null,
+            OR: [visibility, { archivedAt: { not: null }, ...archiveScope }],
+          }
+        : {
+            id,
+            deletedAt: null,
+            ...visibility,
+          };
 
     const request = await this.prisma.designRequest.findFirst({
       where,

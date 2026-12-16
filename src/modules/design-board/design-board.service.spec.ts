@@ -1412,6 +1412,20 @@ describe('DesignBoardService', () => {
       const where = prisma.designRequest.findFirst.mock.calls[0][0].where;
       expect(where.OR[1]).toEqual({ archivedAt: { not: null } });
     });
+
+    // 16/dic/2026 (bug en produccion): Prisma descarta un `{}` dentro de OR,
+    // asi que OR: [{}, {archivado}] solo devolvia archivados y ADMIN /
+    // DESIGNER_MANAGER veian "Design request not found" en bocetos activos.
+    it.each([
+      ['ADMIN', ADMIN],
+      ['DESIGNER_MANAGER', { userId: 'dm-1', role: Role.DESIGNER_MANAGER, accountId: null } as AuthUser],
+    ])('el detalle para %s no lleva OR (ve activos y archivados)', async (_name, user) => {
+      prisma.designRequest.findFirst.mockResolvedValue(requestRow());
+
+      await service.getRequestDetail(user, 'req-1');
+
+      expect(prisma.designRequest.findFirst.mock.calls[0][0].where).toEqual({ id: 'req-1', deletedAt: null });
+    });
   });
 
   describe('getRequestDetail', () => {
