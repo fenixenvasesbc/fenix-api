@@ -286,6 +286,9 @@ Todos los `@Cron` (excepto alertas por labels, que ya tenía su propio resumen) 
 | `label-message-rules` | 09:30 L-V (fix 30/nov/2026, antes diario), se salta en feriado (fix 02/dic/2026 -- ver doc 06) | `rules`, `found`, `enqueued`, `skipped`, `failed`, `holiday` |
 | `design-request-sla` | minuto 15 de cada hora | `found`, `labeled`, `failed` |
 | `media-cleanup` | 03:00 diario | `inspected`, `deleted`, `failed` |
+| `session-refresh` | 06:00 diario | Revoca las sesiones activas (doc 02). |
+| `meta-ads-sync` | 06:00 y 11:00 diario | `synced`, `unmapped`, `statusSynced`, `statusFailed`... (doc 19). También se lanza al abrir Campañas / ROI y con el botón "Sincronizar con Meta". |
+| Alertas por etiquetas | 07:00 diario | Resumen propio (doc 03). |
 
 - Si `failed>0`, el resumen sale como `WARN`.
 - Si falla algo fuera del bucle (p. ej. la query principal contra la BD), sale `[cron:<job>] aborted ... err=...` como `ERROR` con stack.
@@ -333,6 +336,38 @@ Usarlo como healthcheck de Docker o en un monitor externo. El worker no expone H
 - `uncaughtException` → `ERROR` con stack y salida con código 1 (el contenedor se reinicia).
 - Fallo en el arranque (`bootstrap`) → `ERROR` `API/Worker failed to start` y salida con código 1.
 - `SIGTERM`/`SIGINT` → `WARN` y cierre ordenado (`enableShutdownHooks`).
+
+## Horario de despliegue y automatizaciones
+
+Los crons corren dentro del proceso API (`fenix_api`). Cada despliegue reinicia ese contenedor al final, unos 6–8 minutos después del push a `main`.
+
+- **Un cron que coincide con el reinicio no se ejecuta, y no se recupera solo.** `@nestjs/schedule` no repite las ejecuciones perdidas: ese día no corre hasta su siguiente hora.
+- **Los mensajes ya encolados no se pierden.** Las colas de RabbitMQ son durables y los workers confirman cada mensaje (ack) solo al terminar. Lo que quede pendiente se procesa al arrancar la API.
+
+**Ventanas que conviene evitar** (hora de Madrid; el reinicio no debe caer en ellas):
+
+| Hora | Automatización | Si se pierde |
+|---|---|---|
+| 06:00 | Revocación de sesiones y sincronización con Meta | Las sesiones siguen abiertas ese día. Meta se recupera a las 11:00 o al abrir el panel de ROI. |
+| 07:00 | Alertas por etiquetas | Ese día no hay alertas. |
+| 09:00 L–V | Reenganche | Los leads de ese día no se encolan hasta la siguiente corrida laborable (doc 06). |
+| 09:15 L–V | Recordatorios de repetición | Ese día no se envían. |
+| 09:30 L–V | Mensajes por etiqueta | Ese día no se envían. Se pueden lanzar a mano con `run-label-message-rules` (doc 06), que **envía mensajes reales**. |
+| :15 de cada hora | SLA de bocetos | Se recupera a la hora siguiente. |
+| 11:00 | Sincronización con Meta | Se recupera al abrir el panel de ROI o con el botón. |
+
+**Cómo comprobarlo antes de hacer push** (solo lectura):
+
+```bash
+# hora en Madrid
+ssh fenix-vps 'TZ=Europe/Madrid date'
+# crons recientes (started / finished)
+ssh fenix-vps 'docker logs fenix_api --since 30m 2>&1 | grep "\[cron:"'
+# colas con mensajes pendientes o sin confirmar
+ssh fenix-vps 'docker exec rabbitmq-543o-rabbitmq-1 rabbitmqctl list_queues -q name messages messages_unacknowledged'
+```
+
+Lo más seguro es desplegar entre las 09:35 y las 10:50, o por la tarde, siempre fuera del minuto :15 de cada hora. Si el reinicio coincide con una automatización de las 09:00–09:30, comprueba en los logs que aparecen sus líneas `started` y `finished`.
 
 ## Validaciones recomendadas antes de despliegue
 

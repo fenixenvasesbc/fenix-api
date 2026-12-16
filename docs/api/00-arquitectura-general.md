@@ -66,6 +66,8 @@ Responsable de:
 | SLA de bocetos | Cada hora (:15) | Revisa plazos de solicitudes de diseño (doc 17). |
 | Limpieza de media | 03:00 | Elimina media local vencida por retención (doc 15). |
 
+Un despliegue reinicia el proceso API. Si el reinicio coincide con la hora de un scheduler, esa ejecución se pierde y no se repite. Ver "Horario de despliegue y automatizaciones" en el doc 08.
+
 Módulo principal: `AppModule`.
 
 ### Proceso worker
