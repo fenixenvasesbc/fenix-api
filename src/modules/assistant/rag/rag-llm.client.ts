@@ -142,6 +142,77 @@ export class RagLlmClient {
   }
 
   /**
+   * Llamada con function calling (asistente de datos, ver
+   * data-agent/assistant-data-agent.service.ts): recibe el historial completo
+   * de mensajes (incluidos los `tool` de vueltas anteriores) y la lista de
+   * herramientas. Devuelve el mensaje del asistente tal cual: o trae
+   * `tool_calls` (el modelo pide ejecutar herramientas) o trae `content`
+   * (respuesta final).
+   */
+  async completeWithTools(input: {
+    node: string;
+    messages: Array<Record<string, any>>;
+    tools: Array<Record<string, any>>;
+    toolChoice?: 'auto' | 'none';
+    temperature?: number;
+  }): Promise<{
+    message: {
+      role: 'assistant';
+      content: string | null;
+      tool_calls?: Array<{
+        id: string;
+        type: 'function';
+        function: { name: string; arguments: string };
+      }>;
+    };
+    usage: Record<string, any> | null;
+    model: string;
+  }> {
+    const apiKey = this.getApiKey();
+    const model = this.getModel();
+
+    try {
+      const response = await firstValueFrom(
+        this.httpService.post(
+          `${this.baseUrl}/chat/completions`,
+          {
+            model,
+            temperature: input.temperature ?? 0,
+            messages: input.messages,
+            tools: input.tools,
+            tool_choice: input.toolChoice ?? 'auto',
+            parallel_tool_calls: true,
+          },
+          {
+            headers: {
+              Authorization: `Bearer ${apiKey}`,
+              'Content-Type': 'application/json',
+            },
+            timeout: this.timeoutMs,
+          },
+        ),
+      );
+
+      const message = response.data?.choices?.[0]?.message;
+      if (!message) throw new Error('El modelo devolvió una respuesta vacía');
+
+      return {
+        message: {
+          role: 'assistant',
+          content: typeof message.content === 'string' ? message.content : null,
+          ...(Array.isArray(message.tool_calls) && message.tool_calls.length
+            ? { tool_calls: message.tool_calls }
+            : {}),
+        },
+        usage: response.data?.usage ?? null,
+        model,
+      };
+    } catch (error: any) {
+      throw this.toError(input.node, error);
+    }
+  }
+
+  /**
    * Embeddings de OpenAI (POST /embeddings) para comparar preguntas con las
    * correcciones del equipo (ver AssistantCorrectionsService). Devuelve un
    * vector por texto, en el mismo orden.

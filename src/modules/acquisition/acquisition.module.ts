@@ -27,6 +27,7 @@ import { MetaAdsSyncService } from './meta-ads-sync.service';
     MetaAdsSettingsService,
     MetaAdsSyncService,
   ],
-  exports: [AcquisitionTouchService],
+  // ADR-011: AcquisitionReportService para el asistente de datos.
+  exports: [AcquisitionTouchService, AcquisitionReportService],
 })
 export class AcquisitionModule {}

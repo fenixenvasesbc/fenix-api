@@ -20,7 +20,9 @@ import { PrismaService } from 'src/prisma/prisma.service';
 import { DifyClient, DifyRequestError } from './dify.client';
 import { PDFParse } from 'pdf-parse';
 import { AssistantKnowledgeTransformService } from './assistant-knowledge-transform.service';
-import { RagOrchestratorService } from './rag/rag-orchestrator.service';
+import { RagAnswerResult, RagOrchestratorService } from './rag/rag-orchestrator.service';
+import { AssistantDataAgentService, DataToolCallLog } from './data-agent/assistant-data-agent.service';
+import { canUseDataAgent } from './data-agent/assistant-data-tools.service';
 import { AssistantCorrectionsService } from './assistant-corrections.service';
 import { getConfiguredDatasets as getConfiguredDatasetsFromRegistry } from './rag/dataset-registry';
 
@@ -47,6 +49,7 @@ export class AssistantService {
     private readonly transformService: AssistantKnowledgeTransformService,
     private readonly ragOrchestrator: RagOrchestratorService,
     private readonly corrections: AssistantCorrectionsService,
+    private readonly dataAgent: AssistantDataAgentService,
   ) {}
 
   // NOTA: hasta esta versión, este método llamaba al Chatflow de Dify
@@ -104,13 +107,24 @@ export class AssistantService {
     });
 
     try {
-      const result = await this.ragOrchestrator.answer({
-        question: input.question,
-        history: priorMessages.map((message) => ({
-          role: message.role === AssistantMessageRole.USER ? 'user' : 'assistant',
-          content: message.content,
-        })),
-      });
+      const history = priorMessages.map((message) => ({
+        role: (message.role === AssistantMessageRole.USER ? 'user' : 'assistant') as
+          | 'user'
+          | 'assistant',
+        content: message.content,
+      }));
+      // ADR-011: ADMIN/SUPPORT pasan por el asistente de datos (function
+      // calling), que usa el RAG como una herramienta más; el resto de roles
+      // siguen con el RAG documental directo.
+      const useDataAgent = this.isDataAgentEnabled() && canUseDataAgent(input.user);
+      const result: RagAnswerResult & {
+        mode?: string;
+        toolCalls?: DataToolCallLog[];
+      } = useDataAgent
+        ? await this.dataAgent.answer({ question: input.question, history, user: input.user })
+        : await this.ragOrchestrator.answer({ question: input.question, history });
+      const assistantMode = result.mode ?? 'RAG';
+      const toolCalls = result.toolCalls ?? [];
       const latencyMs = Date.now() - startedAt;
       const answer = result.answer;
       const usage = result.usage as unknown as Record<string, any>;
@@ -134,7 +148,9 @@ export class AssistantService {
                   validationSkipped: result.validationSkipped,
                   abstained: result.abstained,
                   clarificationRequested: result.clarificationRequested,
-                } as Prisma.InputJsonValue)
+                  assistantMode,
+                  toolCalls,
+                } as unknown as Prisma.InputJsonValue)
               : undefined,
           },
         });
@@ -176,7 +192,11 @@ export class AssistantService {
               sourcesUsed: result.sourcesUsed,
               abstained: result.abstained,
               clarificationRequested: result.clarificationRequested,
-            } as Prisma.InputJsonValue,
+              assistantMode,
+              // Auditoria del asistente de datos: herramientas, argumentos
+              // (incluida la SQL generada) y si funcionaron.
+              toolCalls,
+            } as unknown as Prisma.InputJsonValue,
           },
         });
 
@@ -1630,6 +1650,10 @@ export class AssistantService {
     if (typeof value === 'string' && value.trim()) return value.trim();
     if (typeof value === 'number') return String(value);
     return null;
+  }
+
+  private isDataAgentEnabled() {
+    return (process.env.ASSISTANT_DATA_AGENT_ENABLED ?? 'true').toLowerCase() !== 'false';
   }
 
   private shouldLogRawPayload() {

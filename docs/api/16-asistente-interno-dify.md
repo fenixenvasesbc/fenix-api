@@ -6,7 +6,8 @@ El asistente permite a los usuarios de Fenix consultar el conocimiento interno d
 
 Alcance:
 
-- preguntas y respuestas en español, basadas solo en la documentación cargada;
+- preguntas y respuestas en español, basadas en la documentación cargada;
+- para `ADMIN` y `SUPPORT`, además, preguntas sobre los datos del negocio (ver "Asistente de datos");
 - sin acciones automáticas, sin envío de mensajes a clientes y sin modificar el CRM;
 - pantalla `/dashboard/asistente` y chat flotante en `/dashboard/messages` (se abre sin abandonar la conversación activa).
 
@@ -39,11 +40,41 @@ En paralelo a la recuperación (paso 2) se buscan **correcciones del equipo** pa
 
 Limitación conocida: la evaluación de suficiencia es por longitud, no por tema, y puede dar por buena una evidencia no vacía pero de otro asunto.
 
+## Asistente de datos (ADR-011)
+
+Para `ADMIN` y `SUPPORT`, `POST /assistant/query` pasa por un agente con *function calling* (`data-agent/assistant-data-agent.service.ts`). El modelo decide qué herramientas usar, el backend las ejecuta y el modelo redacta la respuesta solo con sus resultados. El resto de roles sigue usando el RAG documental directamente.
+
+| Herramienta | Qué hace |
+|---|---|
+| `consultar_documentacion` | El RAG nativo descrito arriba. |
+| `aprobacion_bocetos_por_comercial` | Solicitudes de boceto por comercial en un rango de creación: solicitadas, aprobadas, tasa, pendientes y días hasta aprobar. Excluye eliminadas. |
+| `respuesta_campanas_automaticas` | Tasa de respuesta de reenganche, recordatorio de repetición y reglas de etiqueta (mismo cálculo que el dashboard). |
+| `reporte_roi_captacion` | Reporte de ROI de captación (mismo cálculo que `GET /acquisition/report`), con coste por lead, por boceto y por boceto aprobado ya calculados. |
+| `consulta_sql` | SQL de solo lectura para cálculos que no cubren las anteriores. |
+
+Flujo:
+
+1. Se llama al modelo con la pregunta, el historial reciente y las herramientas.
+2. Si en la primera vuelta solo pide `consultar_documentacion`, se devuelve la respuesta del RAG con la pregunta original, sin pasos extra (mismas citas, abstención y validación que antes).
+3. Si no, se ejecutan las herramientas pedidas (en paralelo), se devuelven al modelo y se repite hasta que responde, con un máximo de `ASSISTANT_DATA_MAX_TOOL_ITERATIONS` vueltas (5). Al llegar al límite se fuerza una respuesta con lo obtenido.
+4. Un error de herramienta (fechas mal, SQL rechazada o fallida) vuelve al modelo como `{ "error": ... }` para que corrija y reintente.
+
+`consulta_sql`:
+
+- Solo una sentencia `SELECT`/`WITH`, sin comentarios. Rechaza escrituras, funciones de sistema (`pg_*`, `lo_*`, `dblink`…) y las tablas de credenciales (`User.passwordHash`, `RefreshToken`, `PasswordResetToken`, `AccountProviderCredential`, `MetaAdsSettings`).
+- Se ejecuta en una transacción `READ ONLY` con `statement_timeout` (`ASSISTANT_DATA_SQL_TIMEOUT_MS`, 5000) y un máximo de `ASSISTANT_DATA_SQL_MAX_ROWS` filas (200).
+- El modelo conoce las tablas por un catálogo en `data-agent/data-tools.definitions.ts` (`SQL_SCHEMA_CATALOG`). **Si se añade una tabla o columna que el asistente deba usar, hay que actualizarlo.**
+
+Cada respuesta guarda en `AssistantAuditEvent.metadata` el modo (`DATA_AGENT`, `DOCS_ONLY` o `RAG`) y `toolCalls`: herramienta, argumentos (incluida la SQL), si funcionó y latencia.
+
+`ASSISTANT_DATA_AGENT_ENABLED=false` vuelve al RAG documental para todos.
+
 ## Roles
 
 | Acción | Roles |
 |---|---|
 | Consultar, sesiones y feedback | `ADMIN`, `SALES` (y `SUPPORT`, `SALES_MANAGER` por herencia) |
+| Preguntas sobre datos del negocio (asistente de datos) | `ADMIN`, `SUPPORT` |
 | Revisión de feedback, correcciones, conocimiento | `ADMIN`, `SALES_MANAGER` |
 | Uso por cuenta | `ADMIN` |
 
@@ -157,6 +188,7 @@ Por cada cuenta: número de sesiones, de mensajes y fecha del último uso.
 | `RAG_CATALOGO_FULL_DOC_METADATA_KEY` / `_VALUE` | Metadata que identifica el catálogo completo. |
 | `RAG_LLM_PRICE_INPUT_PER_1M`, `RAG_LLM_PRICE_OUTPUT_PER_1M`, `RAG_LLM_PRICE_CURRENCY` | Coste estimado mostrado en la UI. |
 | `RAG_CORRECTIONS_ENABLED`, `RAG_EMBEDDING_MODEL`, `RAG_CORRECTION_MIN_SIMILARITY`, `RAG_CORRECTION_MAX_RESULTS` | Correcciones del equipo (por defecto activadas, `text-embedding-3-small`, 0,82 y 3). |
+| `ASSISTANT_DATA_AGENT_ENABLED`, `ASSISTANT_DATA_MAX_TOOL_ITERATIONS`, `ASSISTANT_DATA_SQL_TIMEOUT_MS`, `ASSISTANT_DATA_SQL_MAX_ROWS`, `ASSISTANT_DATA_TOOL_RESULT_MAX_CHARS` | Asistente de datos (por defecto activado, 5 vueltas, 5000 ms, 200 filas, 20000 caracteres por resultado). |
 | `DIFY_BASE_URL`, `DIFY_APP_API_KEY`, `DIFY_KNOWLEDGE_API_KEY`, `DIFY_RETRIEVAL_SEARCH_METHOD` | Acceso a Dify (recuperación y gestión del conocimiento). |
 | `DIFY_DATASET_CATALOGO_MEDIDAS`, `DIFY_DATASET_PRODUCTO_IMPRESION`, `DIFY_DATASET_OPERACIONES_FACTURACION`, `DIFY_DATASET_BASE_AGENTE` | Id del dataset de cada fuente (ver doc 16b). |
 
@@ -164,5 +196,5 @@ Por cada cuenta: número de sesiones, de mensajes y fecha del último uso.
 
 - OpenAI y Dify solo se llaman desde el backend.
 - Las sesiones son privadas por usuario.
-- El asistente no ejecuta acciones ni envía mensajes.
+- El asistente no ejecuta acciones ni envía mensajes. Las herramientas de datos son de solo lectura y vuelven a comprobar el rol al ejecutarse.
 - Por defecto no se guarda el payload crudo de las llamadas.
