@@ -64,6 +64,28 @@ describe('MetaAdsSyncService.refreshIfStale', () => {
     expect(result).toEqual({ refreshed: true, lastSyncedAt: NOW, error: 'Token caducado' });
   });
 
+  // 16/dic/2026: boton "Sincronizar" del panel (force).
+  it('con force sincroniza aunque la ultima sea de hace 2 minutos', async () => {
+    prisma.metaAdsSettings.findUnique
+      .mockResolvedValueOnce({ lastSyncedAt: minutesAgo(2), lastSyncError: null })
+      .mockResolvedValueOnce({ lastSyncedAt: NOW, lastSyncError: null });
+
+    const result = await service.refreshIfStale({ force: true });
+
+    expect(settings.getDecryptedCredentials).toHaveBeenCalledTimes(1);
+    expect(result).toEqual({ refreshed: true, lastSyncedAt: NOW, error: null });
+  });
+
+  it('con force no vuelve a llamar a Meta si la ultima es de hace menos de 1 minuto', async () => {
+    const thirtySecondsAgo = new Date(NOW.getTime() - 30 * 1000);
+    prisma.metaAdsSettings.findUnique.mockResolvedValue({ lastSyncedAt: thirtySecondsAgo, lastSyncError: null });
+
+    const result = await service.refreshIfStale({ force: true });
+
+    expect(result).toEqual({ refreshed: false, lastSyncedAt: thirtySecondsAgo, error: null });
+    expect(settings.getDecryptedCredentials).not.toHaveBeenCalled();
+  });
+
   it('dos visitas a la vez comparten una sola corrida', async () => {
     prisma.metaAdsSettings.findUnique.mockResolvedValue({ lastSyncedAt: minutesAgo(60), lastSyncError: null });
     let release!: (value: null) => void;

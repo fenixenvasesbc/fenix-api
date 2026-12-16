@@ -221,8 +221,9 @@ export class AcquisitionController {
    */
   @Roles(Role.ADMIN, Role.MARKETING)
   @Post('meta/refresh')
-  refreshMeta() {
-    return this.metaSync.refreshIfStale();
+  refreshMeta(@Query('force') force?: string) {
+    // ?force=true: boton "Sincronizar" del panel (16/dic/2026).
+    return this.metaSync.refreshIfStale({ force: force === 'true' });
   }
 
   /** Disparo manual ("Sincronizar ahora"), ademas del cron diario. */

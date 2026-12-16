@@ -87,6 +87,7 @@ export class MetaAdsSyncService {
   // sincronizacion. Para no llamar a Meta en cada visita, solo si la ultima
   // (cron, manual o de otra visita) tiene mas de este tiempo.
   static readonly REFRESH_MIN_INTERVAL_MS = 10 * 60 * 1000;
+  static readonly FORCE_MIN_INTERVAL_MS = 60 * 1000;
   // Si varias personas entran a la vez, comparten la misma corrida.
   private refreshInFlight: Promise<CronRunStats> | null = null;
 
@@ -115,11 +116,21 @@ export class MetaAdsSyncService {
    * Sincroniza al entrar en el panel de ROI, salvo que la ultima
    * sincronizacion sea reciente (REFRESH_MIN_INTERVAL_MS). `refreshed` dice
    * si se llamo a Meta, para que la SPA recargue el reporte.
+   *
+   * 16/dic/2026: `force` es el boton "Sincronizar" del panel de ROI (lo usa
+   * marketing tras cambiar una campaña en Meta). Baja el minimo entre
+   * sincronizaciones a FORCE_MIN_INTERVAL_MS para no castigar el limite de
+   * llamadas de Meta con clics repetidos.
    */
-  async refreshIfStale(): Promise<{ refreshed: boolean; lastSyncedAt: Date | null; error: string | null }> {
+  async refreshIfStale(
+    options: { force?: boolean } = {},
+  ): Promise<{ refreshed: boolean; lastSyncedAt: Date | null; error: string | null }> {
     if (!this.refreshInFlight) {
       const last = await this.readLastSync();
-      if (last.lastSyncedAt && Date.now() - last.lastSyncedAt.getTime() < MetaAdsSyncService.REFRESH_MIN_INTERVAL_MS) {
+      const minInterval = options.force
+        ? MetaAdsSyncService.FORCE_MIN_INTERVAL_MS
+        : MetaAdsSyncService.REFRESH_MIN_INTERVAL_MS;
+      if (last.lastSyncedAt && Date.now() - last.lastSyncedAt.getTime() < minInterval) {
         return { refreshed: false, ...last };
       }
       this.refreshInFlight = this.runNow().finally(() => {
