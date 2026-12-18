@@ -154,6 +154,10 @@ El tablero filtra por mes de creación (`month=YYYY-MM`, mes en curso por defect
 - Error `131049`: límite de Meta de plantillas de marketing por cliente. Conviene esperar a que el cliente responda: abre la ventana y el resto sale como mensaje libre.
 - La etiqueta `BOCETO_ENVIADO` se aplica al aceptar el envío y no se retira si WhatsApp lo rechaza.
 
+### Arrastrar archivos a otra ventana (SPA)
+
+Los adjuntos del detalle, las imágenes de la vista previa, las versiones aprobadas del archivo y las imágenes y documentos del chat se pueden arrastrar fuera del navegador (`lib/file-drag.ts`). Usa el tipo `DownloadURL`, propio de Chrome y Edge: al soltar, el navegador descarga el archivo con su nombre. Va de uno en uno; que una app acepte el archivo depende de ella. En Firefox, Safari y móvil sigue estando "Descargar".
+
 ## "En revisión": tarjeta visible, detalle bloqueado para SALES
 
 La comercial ve su tarjeta en "En revisión", pero no puede abrir el detalle mientras el jefe de diseño la revisa. Lo impide el backend (`getRequestDetail()` → `ForbiddenException`), no solo la SPA, que muestra un aviso en vez de abrir el diálogo.
