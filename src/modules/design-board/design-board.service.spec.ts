@@ -108,7 +108,7 @@ describe('DesignBoardService', () => {
     appNotification: { upsert: jest.Mock; create: jest.Mock };
     user: { findUnique: jest.Mock; findMany: jest.Mock };
     lead: { findUnique: jest.Mock };
-    message: { findUnique: jest.Mock };
+    message: { findUnique: jest.Mock; findMany: jest.Mock; count: jest.Mock };
     account: { findUnique: jest.Mock };
     $transaction: jest.Mock;
   };
@@ -192,7 +192,11 @@ describe('DesignBoardService', () => {
       appNotification: { upsert: jest.fn(), create: jest.fn() },
       user: { findUnique: jest.fn(), findMany: jest.fn().mockResolvedValue([]) },
       lead: { findUnique: jest.fn() },
-      message: { findUnique: jest.fn() },
+      message: {
+        findUnique: jest.fn(),
+        findMany: jest.fn().mockResolvedValue([]),
+        count: jest.fn().mockResolvedValue(0),
+      },
       // forwardAttachment() lee el telefono de la cuenta para subir el
       // adjunto a WhatsApp antes de reenviarlo (16/dic/2026).
       account: {
@@ -1414,6 +1418,69 @@ describe('DesignBoardService', () => {
         { assignedUserId: 'designer-1', column: { isApproved: false } },
         { archivedAt: { not: null } },
       ]);
+    });
+
+    it('el detalle indica la entrega real de cada adjunto y si la ventana esta abierta', async () => {
+      prisma.designRequest.findFirst.mockResolvedValue(
+        requestRow({
+          accountId: 'account-1',
+          leadId: 'lead-1',
+          attachments: [{ id: 'att-0' }],
+          comments: [
+            { id: 'c-1', authorUserId: 'designer-1', attachments: [{ id: 'att-1' }, { id: 'att-2' }] },
+          ],
+        }),
+      );
+      chatPolicyService.getPolicy.mockResolvedValueOnce({ isCustomerWindowOpen: false });
+      prisma.message.findMany.mockResolvedValueOnce([
+        {
+          clientRequestId: 'design_request_forward_template:att-1',
+          status: 'FAILED',
+          createdAt: new Date('2026-12-18T09:47:00Z'),
+          rawPayload: { whatsappMessage: { errorCode: '131049' } },
+        },
+        {
+          clientRequestId: 'design_request_forward_template:att-2',
+          status: 'READ',
+          createdAt: new Date('2026-12-18T09:46:00Z'),
+          rawPayload: {},
+        },
+      ]);
+
+      const detail: any = await service.getRequestDetail(DESIGNER, 'req-1');
+
+      const where = prisma.message.findMany.mock.calls[0][0].where;
+      expect(where.accountId).toBe('account-1');
+      expect(where.leadId).toBe('lead-1');
+      expect(where.OR).toHaveLength(6);
+      expect(detail.isCustomerWindowOpen).toBe(false);
+      expect(detail.attachments[0].forwardDelivery).toBeNull();
+      expect(detail.comments[0].attachments[0].forwardDelivery).toMatchObject({
+        status: 'FAILED',
+        errorCode: '131049',
+      });
+      expect(detail.comments[0].attachments[1].forwardDelivery.status).toBe('SENT');
+    });
+
+    it('sin adjuntos no consulta los mensajes', async () => {
+      prisma.designRequest.findFirst.mockResolvedValue(requestRow());
+
+      await service.getRequestDetail(DESIGNER, 'req-1');
+
+      expect(prisma.message.findMany).not.toHaveBeenCalled();
+    });
+
+    it('si falla la consulta de entregas, el detalle se abre igual', async () => {
+      prisma.designRequest.findFirst.mockResolvedValue(
+        requestRow({ attachments: [{ id: 'att-0' }] }),
+      );
+      prisma.message.findMany.mockRejectedValueOnce(new Error('boom'));
+      jest.spyOn((service as any).logger, 'warn').mockImplementation(() => undefined);
+
+      const detail: any = await service.getRequestDetail(DESIGNER, 'req-1');
+
+      expect(detail.id).toBe('req-1');
+      expect(detail.attachments[0].forwardDelivery).toBeNull();
     });
 
     it('el detalle de un archivado para SALES sigue limitado a los suyos', async () => {
@@ -3470,6 +3537,63 @@ describe('DesignBoardService', () => {
       const result = await service.forwardAttachment(SALES, 'req-1', 'att-1');
 
       expect(result).toEqual({ id: 'msg-1' });
+    });
+
+    // 18/dic/2026: WhatsApp rechazo 10 bocetos (131049) y reintentar
+    // devolvia el mensaje fallido por reutilizar el clientRequestId.
+    describe('reintento tras un envio rechazado', () => {
+      beforeEach(() => {
+        prisma.designRequest.findUnique.mockResolvedValue(reviewRequest());
+        prisma.designRequestAttachment.findFirst.mockResolvedValue({
+          id: 'att-1',
+          mediaUrl: 'https://cdn.example.com/boceto.pdf',
+          mediaStorageKey: null,
+          mimeType: 'application/pdf',
+          fileName: 'boceto.pdf',
+          sizeBytes: 10,
+        });
+        prisma.designRequestAttachment.update.mockResolvedValue({});
+      });
+
+      it.each([
+        [0, 'design_request_forward:att-1'],
+        [1, 'design_request_forward:att-1:retry-1'],
+        [2, 'design_request_forward:att-1:retry-2'],
+      ])('con %i intentos fallidos usa %s', async (failures, expected) => {
+        prisma.message.count.mockResolvedValueOnce(failures);
+
+        await service.forwardAttachment(SALES, 'req-1', 'att-1');
+
+        expect(prisma.message.count).toHaveBeenCalledWith({
+          where: {
+            accountId: 'account-1',
+            leadId: 'lead-1',
+            clientRequestId: { startsWith: 'design_request_forward:att-1' },
+            status: 'FAILED',
+          },
+        });
+        expect(outboundService.sendMediaMessage).toHaveBeenCalledWith(
+          expect.objectContaining({ clientRequestId: expected }),
+        );
+      });
+
+      it('la plantilla cuenta sus propios fallos y estrena id', async () => {
+        chatPolicyService.getPolicy.mockResolvedValueOnce({ isCustomerWindowOpen: false });
+        prisma.message.count.mockResolvedValueOnce(1);
+
+        await service.forwardAttachment(SALES, 'req-1', 'att-1');
+
+        expect(prisma.message.count).toHaveBeenCalledWith({
+          where: expect.objectContaining({
+            clientRequestId: { startsWith: 'design_request_forward_template:att-1' },
+          }),
+        });
+        expect(outboundService.sendTemplateMessage).toHaveBeenCalledWith(
+          expect.objectContaining({
+            clientRequestId: 'design_request_forward_template:att-1:retry-1',
+          }),
+        );
+      });
     });
 
     // 16/dic/2026: reenviando solo el link, Meta tardaba hasta 5 min en

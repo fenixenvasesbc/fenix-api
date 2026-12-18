@@ -8,6 +8,7 @@ import {
 import {
   DesignAttachmentKind,
   DesignRequestCountry,
+  MessageStatus,
   Prisma,
   Role,
 } from '@prisma/client';
@@ -21,6 +22,12 @@ import { BusinessDaysService } from 'src/common/business-days/business-days.serv
 import { ChatEventsService } from '../chat-events/chat-events.service';
 import { MessageMediaService } from '../message-media/message-media.service';
 import { YcloudService } from '../ycloud/ycloud.service';
+import {
+  AttachmentForwardDelivery,
+  buildForwardDeliveryMap,
+  FORWARD_MEDIA_PREFIX,
+  FORWARD_TEMPLATE_PREFIX,
+} from './attachment-forward-status';
 import { DesignRequestCategoriesService } from '../design-request-categories/design-request-categories.service';
 import { withLeadDisplayName } from 'src/common/utils/lead-name';
 // Resuelve el mismo 'nombre a mostrar' que usa el resto de la app (para
@@ -1232,9 +1239,26 @@ export class DesignBoardService {
       ...request.comments.map((c) => c.authorUserId),
     ]);
 
+    // 18/dic/2026: forwardedToLeadAt solo dice que YCloud acepto el envio;
+    // WhatsApp puede rechazarlo segundos despues. Ver loadForwardState().
+    const { deliveries, isCustomerWindowOpen } = await this.loadForwardState(
+      request.accountId,
+      request.leadId,
+      [
+        ...(request.attachments ?? []),
+        ...request.comments.flatMap((comment) => comment.attachments ?? []),
+      ],
+    );
+    const withDelivery = <T extends { id: string }>(attachment: T) => ({
+      ...attachment,
+      forwardDelivery: deliveries.get(attachment.id) ?? null,
+    });
+
     return this.withSlaStatus(
       {
         ...request,
+        attachments: request.attachments?.map(withDelivery),
+        isCustomerWindowOpen,
         lead: request.lead ? withLeadDisplayName(request.lead) : null,
         createdByUser: userDisplayMap.get(request.createdByUserId) ?? null,
         assignedUser: request.assignedUserId
@@ -1242,6 +1266,7 @@ export class DesignBoardService {
           : null,
         comments: request.comments.map((comment) => ({
           ...comment,
+          attachments: comment.attachments?.map(withDelivery),
           author: userDisplayMap.get(comment.authorUserId) ?? null,
         })),
         categories: request.categories.map((assignment) => ({ ...assignment.category, approved: assignment.approved })),
@@ -2084,7 +2109,10 @@ export class DesignBoardService {
       ? await this.outboundService.sendMediaMessage({
           accountId: request.accountId,
           leadId: request.leadId,
-          clientRequestId: `design_request_forward:${attachment.id}`,
+          clientRequestId: await this.nextForwardRequestId(
+            request,
+            `${FORWARD_MEDIA_PREFIX}${attachment.id}`,
+          ),
           type: mediaType,
           mediaUrl: attachment.mediaUrl,
           providerMediaId,
@@ -2245,7 +2273,10 @@ export class DesignBoardService {
     return this.outboundService.sendTemplateMessage({
       accountId: request.accountId,
       leadId: request.leadId,
-      clientRequestId: `design_request_forward_template:${attachment.id}`,
+      clientRequestId: await this.nextForwardRequestId(
+        request,
+        `${FORWARD_TEMPLATE_PREFIX}${attachment.id}`,
+      ),
       templateName,
       headerMediaOverride: {
         url: attachment.mediaUrl,
@@ -3270,6 +3301,75 @@ export class DesignBoardService {
   // perder el historial de aprobaciones automáticas anteriores a esta
   // fecha; no se escribe mas.
   // -------------------------------------------------------------
+
+  // 18/dic/2026: con un clientRequestId fijo por adjunto, reintentar un
+  // reenvio rechazado devolvia el mensaje fallido en vez de enviar otro.
+  // Cada intento FAILED estrena id; si el ultimo no ha fallado, se repite el
+  // mismo id y un doble clic sigue sin duplicar el envio.
+  private async nextForwardRequestId(
+    request: { accountId: string; leadId: string },
+    baseId: string,
+  ): Promise<string> {
+    const failedAttempts = await this.prisma.message.count({
+      where: {
+        accountId: request.accountId,
+        leadId: request.leadId,
+        clientRequestId: { startsWith: baseId },
+        status: MessageStatus.FAILED,
+      },
+    });
+    return failedAttempts === 0 ? baseId : `${baseId}:retry-${failedAttempts}`;
+  }
+
+  // Entrega real de los adjuntos reenviados y si la ventana de 24 h sigue
+  // abierta. Es informacion de apoyo: si falla, el detalle se abre igual.
+  private async loadForwardState(
+    accountId: string,
+    leadId: string,
+    attachments: Array<{ id: string }>,
+  ): Promise<{
+    deliveries: Map<string, AttachmentForwardDelivery>;
+    isCustomerWindowOpen: boolean | undefined;
+  }> {
+    if (attachments.length === 0) {
+      return { deliveries: new Map(), isCustomerWindowOpen: undefined };
+    }
+
+    try {
+      const [messages, policy] = await Promise.all([
+        this.prisma.message.findMany({
+          where: {
+            accountId,
+            leadId,
+            OR: attachments.flatMap(({ id }) => [
+              { clientRequestId: { startsWith: `${FORWARD_MEDIA_PREFIX}${id}` } },
+              {
+                clientRequestId: {
+                  startsWith: `${FORWARD_TEMPLATE_PREFIX}${id}`,
+                },
+              },
+            ]),
+          },
+          select: {
+            clientRequestId: true,
+            status: true,
+            createdAt: true,
+            rawPayload: true,
+          },
+        }),
+        this.chatPolicyService.getPolicy(accountId, leadId),
+      ]);
+      return {
+        deliveries: buildForwardDeliveryMap(messages),
+        isCustomerWindowOpen: policy.isCustomerWindowOpen,
+      };
+    } catch (error) {
+      this.logger.warn(
+        `No se pudo cargar el estado de los reenvios: ${String(error)}`,
+      );
+      return { deliveries: new Map(), isCustomerWindowOpen: undefined };
+    }
+  }
 
   // Tipos que el endpoint de subida de WhatsApp acepta y que el reenvio
   // manda como imagen o documento (mismo criterio que

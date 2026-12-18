@@ -143,6 +143,17 @@ El tablero filtra por mes de creación (`month=YYYY-MM`, mes en curso por defect
   - Si la subida falla (archivo ausente, cuenta sin teléfono, error de YCloud, respuesta sin id), se registra un aviso y se envía por link: el reenvío no se rompe.
   - Motivo: con el link, Meta tardaba a veces minutos en descargar el archivo (en los últimos 30 días, 14 de 74 reenvíos tardaron más de 1 min en pasar a "enviado"; máximo 5 min 38 s). Fenix lo servía al instante.
 
+### Entrega real y reintento
+
+`forwardedToLeadAt` solo indica que YCloud aceptó el envío: WhatsApp puede rechazarlo segundos después.
+
+- El detalle (`GET /requests/:id`) añade a cada adjunto `forwardDelivery` = `{ status: "SENT" | "FAILED", errorCode, errorMessage }` (`null` = nunca reenviado). Sale del último `Message` del adjunto, sin columnas nuevas, así que también vale para reenvíos anteriores.
+- `isCustomerWindowOpen` indica si la ventana de 24 h sigue abierta (ausente si la solicitud no tiene adjuntos).
+- Reintento: cada intento `FAILED` estrena `clientRequestId` (`...:retry-N`). Si el último no ha fallado, se repite el mismo id y no se duplica el envío.
+- SPA: muestra "No entregado" con el motivo y el botón "Reintentar"; comprueba la entrega a los 3, 8 y 20 s. Con la ventana cerrada y otro archivo reenviado en las últimas 24 h, pide confirmación.
+- Error `131049`: límite de Meta de plantillas de marketing por cliente. Conviene esperar a que el cliente responda: abre la ventana y el resto sale como mensaje libre.
+- La etiqueta `BOCETO_ENVIADO` se aplica al aceptar el envío y no se retira si WhatsApp lo rechaza.
+
 ## "En revisión": tarjeta visible, detalle bloqueado para SALES
 
 La comercial ve su tarjeta en "En revisión", pero no puede abrir el detalle mientras el jefe de diseño la revisa. Lo impide el backend (`getRequestDetail()` → `ForbiddenException`), no solo la SPA, que muestra un aviso en vez de abrir el diálogo.
