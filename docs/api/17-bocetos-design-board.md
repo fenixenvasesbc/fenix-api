@@ -126,6 +126,10 @@ El tablero filtra por mes de creación (`month=YYYY-MM`, mes en curso por defect
 - `GET /design-board/requests/by-lead/:leadId/latest` → `{ id | null }`: último boceto visible del lead (excluye "En revisión" para `SALES`). Botón "Último boceto" en el chat, que abre el detalle en otra pestaña (`?requestId=`).
 - Desde la tarjeta y el detalle, el nombre del lead enlaza al chat (`/dashboard/messages?leadId=&accountId=`), solo para roles con acceso a mensajes.
 
+## Fechas en la tarjeta y el detalle
+
+La tarjeta muestra la fecha de creación ("Creado") y la fecha límite ("Vence") o, si ya está aprobada, la de aprobación ("Aprobado"). El detalle muestra la de creación en "Creado el", junto a la persona que la creó.
+
 ## Comentarios y actividad nueva
 
 - `POST /requests/:id/comments`: exige texto o al menos un adjunto. Edición y borrado con `PATCH`/`DELETE .../comments/:commentId`. En la SPA, Enter envía y Shift+Enter hace salto de línea.
