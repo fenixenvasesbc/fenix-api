@@ -234,9 +234,24 @@ describe('DesignRequestNotificationsListener', () => {
         expect.objectContaining({
           recipientUserId: 'manager-1',
           type: AppNotificationType.DESIGN_REQUEST_APPROVED,
-          dedupeKey: 'design_request_approved:req-1:manager-1',
+          dedupeKey: `design_request_approved:req-1:${OCCURRED_AT.getTime()}:manager-1`,
         }),
       );
+    });
+
+    it('avisa de nuevo cuando la solicitud se vuelve a aprobar tras devolverla', async () => {
+      prisma.user.findMany.mockResolvedValue([{ id: 'manager-1' }]);
+      const approve = (at: Date) =>
+        listener.onApproved(
+          new DesignRequestApprovedEvent('req-1', 'account-1', 'lead-1', null, at),
+        );
+
+      await approve(OCCURRED_AT);
+      await approve(new Date(OCCURRED_AT.getTime() + 60_000));
+
+      const keys = createdNotifications().map(([input]) => input.dedupeKey);
+      expect(keys).toHaveLength(2);
+      expect(new Set(keys).size).toBe(2);
     });
 
     it('does not notify the same user twice when the assigned designer is also a manager', async () => {

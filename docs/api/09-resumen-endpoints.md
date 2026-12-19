@@ -189,7 +189,7 @@ Ver doc 17 para el detalle funcional completo (columnas, SLA, roles, reportes).
 | `PATCH` | `/design-board/requests/:id` | `ADMIN`, `SALES`/`SALES_MANAGER` (dueña) | Editar título/instrucciones/país/tipo/`categoryIds` (reemplaza el set completo de categorías). |
 | `PATCH` | `/design-board/requests/:id/assign` | `ADMIN`, `DESIGNER_MANAGER` | Asignar/desasignar diseñador. |
 | `PATCH` | `/design-board/requests/:id/move` | `ADMIN`, `DESIGNER`, `DESIGNER_MANAGER` | Mover tarjeta ±1 columna. |
-| `POST` | `/design-board/requests/:id/send-to-modification` | `ADMIN`, `SALES` (dueña), `DESIGNER_MANAGER` | Enviar de "Terminado" a "Modificación". |
+| `POST` | `/design-board/requests/:id/send-to-modification` | `ADMIN`, `SALES` (dueña), `DESIGNER_MANAGER` | Enviar a "Modificación" desde "Terminado" o "Aprobados" (sin archivar; deshace la aprobación). |
 | `POST` | `/design-board/requests/:id/approve` | `ADMIN`, `SALES` (dueña), `DESIGNER_MANAGER` | Aprobar manualmente. |
 | `POST` | `/design-board/requests/:id/pause` | `ADMIN`, `DESIGNER_MANAGER` | Pausar el plazo. |
 | `POST` | `/design-board/requests/:id/resume` | `ADMIN`, `DESIGNER_MANAGER` | Reanudar el plazo. |

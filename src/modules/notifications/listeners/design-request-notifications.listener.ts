@@ -132,7 +132,9 @@ export class DesignRequestNotificationsListener {
             leadId: event.leadId,
             recipientUserId,
             type: AppNotificationType.DESIGN_REQUEST_APPROVED,
-            dedupeKey: `design_request_approved:${event.designRequestId}:${recipientUserId}`,
+            // Con la fecha: una solicitud devuelta desde "Aprobados" puede
+            // aprobarse mas de una vez y cada aprobacion debe avisar.
+            dedupeKey: `design_request_approved:${event.designRequestId}:${event.occurredAt.getTime()}:${recipientUserId}`,
             title: 'Boceto aprobado',
             message: 'Un boceto fue aprobado.',
             metadata: { designRequestId: event.designRequestId },

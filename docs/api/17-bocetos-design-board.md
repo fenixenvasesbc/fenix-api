@@ -16,9 +16,9 @@ Tipos de solicitud (`requestType`): `BOCETO` (por defecto), `REPET_BOCETO`, `MOD
 
 | Rol | Alcance |
 |---|---|
-| `SALES` / `SALES_MANAGER` | Crea solicitudes y ve solo las suyas, en Nuevos, Modificación, En revisión, Terminado y Aprobados. Aprueba, envía a modificación y reenvía sus tarjetas. En "Aprobados" y "En revisión" solo lectura; en "En revisión" **no puede abrir el detalle**. `SALES_MANAGER` ve además "Reportes y estadísticas" e "Informe semanal". |
+| `SALES` / `SALES_MANAGER` | Crea solicitudes y ve solo las suyas, en Nuevos, Modificación, En revisión, Terminado y Aprobados. Aprueba, envía a modificación y reenvía sus tarjetas. En "Aprobados" puede devolver la solicitud a modificación, pero no archivarla; "En revisión" es solo lectura y **no puede abrir el detalle**. `SALES_MANAGER` ve además "Reportes y estadísticas" e "Informe semanal". |
 | `DESIGNER` | Ve todas las columnas excepto "Aprobados", solo sus tarjetas asignadas. Mueve ±1 columna y puede pausar/reanudar sus solicitudes. |
-| `DESIGNER_MANAGER` | Asigna diseñador, ve "Aprobados" (solo lectura, no aprueba), pausa/reanuda, archiva, envía a modificación y ve reportes, "Por diseñador" y "Archivo". Su acceso a la SPA se limita a este módulo. |
+| `DESIGNER_MANAGER` | Asigna diseñador, ve "Aprobados" (no aprueba), pausa/reanuda, archiva, envía a modificación y ve reportes, "Por diseñador" y "Archivo". Su acceso a la SPA se limita a este módulo. |
 | `ADMIN` | Todo, sin restricción. |
 
 ## Columnas
@@ -26,7 +26,8 @@ Tipos de solicitud (`requestType`): `BOCETO` (por defecto), `REPET_BOCETO`, `MOD
 Nuevos → Modificación → En revisión → Terminado (`isFinal`) → Aprobados (`isApproved`).
 
 - Movimiento normal: `PATCH /requests/:id/move`, ±1 columna, saltando "Modificación" salvo que la tarjeta ya esté en ella.
-- Solo se entra a "Modificación" con `POST /requests/:id/send-to-modification`, desde "Terminado". Reinicia el plazo a `modificationSlaBusinessDays` (1 día hábil por defecto).
+- Solo se entra a "Modificación" con `POST /requests/:id/send-to-modification`, desde "Terminado" o "Aprobados" (sin archivar). Reinicia el plazo a `modificationSlaBusinessDays` (1 día hábil por defecto).
+- De "Aprobados" solo se sale así: `move` lo rechaza.
 - La columna "Terminado" se ordena por `completedAt` (más reciente primero, invertible).
 - `POST /requests/:id/archive` ("Marcar como hecho") saca una tarjeta de "Aprobados" del tablero sin borrar datos; sigue contando en reportes.
 
@@ -97,6 +98,16 @@ Una solicitud puede quedar aprobada solo en algunas categorías (por ejemplo, el
 - `PATCH .../attachments/:attachmentId/approved-version` `{ approved }`: marca o desmarca (comercial dueña o `ADMIN`; el jefe de diseño solo consulta). Puede haber varios marcados (por ejemplo frontal y trasera). Vale para adjuntos de la tarjeta o de comentarios.
 - La descarga de la versión aprobada es archivo por archivo, no en zip.
 
+### Devolver una solicitud aprobada a modificación
+
+`POST .../send-to-modification` también acepta solicitudes en "Aprobados", para cuando el cliente pide cambios después de aprobar. Pueden hacerlo la comercial dueña, `DESIGNER_MANAGER` y `ADMIN`. Una archivada ("Marcar como hecho") no se puede devolver.
+
+- Se deshace la aprobación: `approvedAt` y `completedAt` quedan vacíos, se desmarcan las versiones aprobadas y se limpian las categorías rechazadas. Para volver a aprobarla hay que marcar la versión nueva.
+- El lead pasa de `BOCETO_APROBADO` a `BOCETO_EN_PROCESO`.
+- **Estadísticas:** deja de contar como terminada y aprobada en los reportes, el informe semanal y el ROI. Al terminarla y aprobarla de nuevo cuenta una sola vez, en el mes en que se vuelve a terminar; el mes anterior baja en uno. El ROI la sigue atribuyendo al mes en que se creó la solicitud.
+- Las indicaciones se escriben como comentario en cualquier momento; no son obligatorias. La comercial puede comentar en "Modificación".
+- El historial conserva la aprobación anterior y la devolución. Cada aprobación avisa de nuevo.
+
 ## Búsquedas
 
 | Buscador | Endpoint | Quién | Alcance |
@@ -109,7 +120,7 @@ Para `SALES`, el buscador global no devuelve solicitudes en "En revisión".
 
 ### Filtro de mes del tablero y columna "Aprobados"
 
-El tablero filtra por mes de creación (`month=YYYY-MM`, mes en curso por defecto; `month=all` para todo el histórico).
+El tablero filtra por mes de creación (`month=YYYY-MM`, mes en curso por defecto; `month=all` para todo el histórico). Una solicitud no aprobada aparece también en el mes en que se envió por última vez a modificación, para que una de un mes anterior no desaparezca al devolverla.
 
 | `approvedAllMonths` | "Aprobados" | Resto de columnas |
 |---|---|---|

@@ -963,22 +963,29 @@ export class DesignBoardService {
     // independiente y se aplica siempre, salvo que se pida "all".
     if (query.month !== 'all') {
       const { start, end } = this.monthRange(query.month);
-      if (query.approvedAllMonths) {
-        // Pedido del usuario, 14/dic/2026: "Aprobados" muestra todos los
-        // aprobados sin archivar de cualquier mes; el mes solo acota las
-        // demas columnas. Va en AND para no pisar el `column` de
-        // visibilityWhere() (SALES/DESIGNER) ni otros filtros.
-        where.AND = [
-          {
-            OR: [
-              { createdAt: { gte: start, lt: end } },
-              { column: { isApproved: true } },
-            ],
-          },
-        ];
-      } else {
-        where.createdAt = { gte: start, lt: end };
-      }
+      const inMonth = { gte: start, lt: end };
+      // Va en AND para no pisar el `column` de visibilityWhere()
+      // (SALES/DESIGNER) ni otros filtros.
+      where.AND = [
+        {
+          OR: [
+            { createdAt: inMonth },
+            // 19/dic/2026: una solicitud de un mes anterior que vuelve a
+            // "Modificacion" es trabajo de este mes; sin esto desapareceria
+            // del tablero al devolverla (sobre todo desde "Aprobados", que
+            // si muestra todos los meses).
+            {
+              sentToModificationAt: inMonth,
+              column: { isApproved: false },
+            },
+            // Pedido del usuario, 14/dic/2026: "Aprobados" muestra todos
+            // los aprobados sin archivar de cualquier mes.
+            ...(query.approvedAllMonths
+              ? [{ column: { isApproved: true } }]
+              : []),
+          ],
+        },
+      ];
     }
 
     // ADR-004 Submódulo 9: la columna "Terminado" (isFinal) filtra por
@@ -1452,6 +1459,15 @@ export class DesignBoardService {
       throw new NotFoundException('Design request not found');
     }
 
+    // De "Aprobados" solo se sale con sendToModification(), que deshace la
+    // aprobacion: un movimiento normal dejaria approvedAt y la etiqueta
+    // puestos, y la tarjeta seguiria contando como aprobada.
+    if (request.column.isApproved) {
+      throw new BadRequestException(
+        'Una solicitud aprobada solo se puede devolver a "Modificación"',
+      );
+    }
+
     // ADR-004 Submódulo 4: "Modificación" nunca se alcanza por el
     // movimiento genérico ±1 (solo vía sendToModification(), una acción
     // explícita desde la columna isFinal) -- así que el cálculo de destino
@@ -1545,7 +1561,8 @@ export class DesignBoardService {
 
   // -------------------------------------------------------------
   // Enviar a "Modificación" (ADR-004 Submódulo 4, §2/§6/§9.2): acción
-  // explícita, solo desde la columna isFinal ("Terminado"), reservada a
+  // explícita, solo desde "Terminado" (isFinal) o, sin archivar, desde
+  // "Aprobados" (isApproved, deshace la aprobación), reservada a
   // SALES (dueño de la solicitud), DESIGNER_MANAGER o ADMIN -- no es un
   // movimiento ±1 genérico. Reinicia el plazo (por defecto 1 día hábil) con
   // el mismo corte de las 14:00 hora España que usa createRequest().
@@ -1563,9 +1580,18 @@ export class DesignBoardService {
       );
     }
 
-    if (!request.column.isFinal) {
+    // Desde 19/dic/2026 tambien se puede devolver desde "Aprobados" (el
+    // cliente pide cambios despues de aprobar), con los mismos permisos.
+    // Una archivada ("Marcar como hecho") es historico cerrado.
+    const wasApproved = request.column.isApproved;
+    if (!request.column.isFinal && !wasApproved) {
       throw new BadRequestException(
-        'Solo se puede enviar a "Modificación" desde "Boceto terminado"',
+        'Solo se puede enviar a "Modificación" desde "Boceto terminado" o "Aprobados"',
+      );
+    }
+    if (request.archivedAt) {
+      throw new BadRequestException(
+        'No se puede enviar a "Modificación" una solicitud ya archivada',
       );
     }
 
@@ -1605,8 +1631,32 @@ export class DesignBoardService {
           // move() ya vuelve a setear completedAt = now cuando la tarjeta
           // reingresa a "Terminado", asi que limpiarlo aca no pierde nada.
           completedAt: null,
+          // Deja de contar como aprobada en reportes y ROI (todos leen
+          // approvedAt) hasta que se vuelva a aprobar: asi cuenta una sola
+          // vez, en el mes en que se termina de nuevo.
+          approvedAt: null,
+          approvedViaLabel: false,
         },
       });
+
+      if (wasApproved) {
+        // La version y las categorias aceptadas eran de la aprobacion que
+        // se deshace: hay que volver a elegirlas al aprobar el boceto nuevo.
+        await tx.designRequestAttachment.updateMany({
+          where: {
+            isApprovedVersion: true,
+            OR: [
+              { designRequestId: request.id },
+              { comment: { designRequestId: request.id } },
+            ],
+          },
+          data: { isApprovedVersion: false },
+        });
+        await tx.designRequestCategoryAssignment.updateMany({
+          where: { designRequestId: request.id, approved: false },
+          data: { approved: true },
+        });
+      }
 
       await tx.designRequestStatusEvent.create({
         data: {

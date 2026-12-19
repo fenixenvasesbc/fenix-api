@@ -129,7 +129,7 @@ describe('DesignBoardService', () => {
     designRequest: { create: jest.Mock; update: jest.Mock };
     designRequestStatusEvent: { create: jest.Mock };
     designRequestAttachment: { updateMany: jest.Mock };
-    designRequestCategoryAssignment: { update: jest.Mock };
+    designRequestCategoryAssignment: { update: jest.Mock; updateMany: jest.Mock };
   };
 
   beforeEach(async () => {
@@ -140,7 +140,7 @@ describe('DesignBoardService', () => {
       // Pedido explicito del usuario, 21/nov/2026: approve() re-escribe
       // el estado `approved` de cada categoria de la solicitud dentro de
       // la misma transaccion -- ver describe('approve: categorias...').
-      designRequestCategoryAssignment: { update: jest.fn() },
+      designRequestCategoryAssignment: { update: jest.fn(), updateMany: jest.fn() },
     };
 
     prisma = {
@@ -1037,16 +1037,42 @@ describe('DesignBoardService', () => {
     // para un mes puntual, con el rango exacto del 1ro al ultimo dia de
     // ESE mes (28/29 para febrero, 30 o 31 segun corresponda).
     describe('filtro general por mes (createdAt)', () => {
+      // Del mes: lo creado en el o devuelto a "Modificacion" en el (salvo
+      // aprobadas).
+      function monthFilter(range: { gte: unknown; lt: unknown }) {
+        return [
+          {
+            OR: [
+              { createdAt: range },
+              { sentToModificationAt: range, column: { isApproved: false } },
+            ],
+          },
+        ];
+      }
+
+      it('incluye una solicitud de otro mes devuelta a "Modificación" en el mes pedido', async () => {
+        await service.listRequests(MANAGER, { month: '2026-12' });
+
+        const { where } = prisma.designRequest.findMany.mock.calls[0][0];
+        expect(where.AND[0].OR).toContainEqual({
+          sentToModificationAt: {
+            gte: new Date(Date.UTC(2026, 11, 1)),
+            lt: new Date(Date.UTC(2027, 0, 1)),
+          },
+          column: { isApproved: false },
+        });
+      });
+
       it('defaults to the current month when no month is given', async () => {
         prisma.designRequest.findMany.mockResolvedValue([]);
 
         await service.listRequests(MANAGER, {});
 
         const call = prisma.designRequest.findMany.mock.calls[0][0];
-        expect(call.where.createdAt).toEqual({
+        expect(call.where.AND).toEqual(monthFilter({
           gte: expect.any(Date),
           lt: expect.any(Date),
-        });
+        }));
       });
 
       it('skips the filter entirely when month is "all"', async () => {
@@ -1056,6 +1082,7 @@ describe('DesignBoardService', () => {
 
         const call = prisma.designRequest.findMany.mock.calls[0][0];
         expect(call.where.createdAt).toBeUndefined();
+        expect(call.where.AND).toBeUndefined();
       });
 
       it('resolves an explicit "YYYY-MM" to the exact first-to-last-day range (31-day month)', async () => {
@@ -1064,10 +1091,10 @@ describe('DesignBoardService', () => {
         await service.listRequests(MANAGER, { month: '2026-10' });
 
         const call = prisma.designRequest.findMany.mock.calls[0][0];
-        expect(call.where.createdAt).toEqual({
+        expect(call.where.AND).toEqual(monthFilter({
           gte: new Date(Date.UTC(2026, 9, 1)),
           lt: new Date(Date.UTC(2026, 10, 1)),
-        });
+        }));
       });
 
       it('covers all 28 days of February in a non-leap year', async () => {
@@ -1076,10 +1103,10 @@ describe('DesignBoardService', () => {
         await service.listRequests(MANAGER, { month: '2026-02' });
 
         const call = prisma.designRequest.findMany.mock.calls[0][0];
-        expect(call.where.createdAt).toEqual({
+        expect(call.where.AND).toEqual(monthFilter({
           gte: new Date(Date.UTC(2026, 1, 1)),
           lt: new Date(Date.UTC(2026, 2, 1)),
-        });
+        }));
       });
 
       it('covers all 29 days of February in a leap year', async () => {
@@ -1088,10 +1115,10 @@ describe('DesignBoardService', () => {
         await service.listRequests(MANAGER, { month: '2028-02' });
 
         const call = prisma.designRequest.findMany.mock.calls[0][0];
-        expect(call.where.createdAt).toEqual({
+        expect(call.where.AND).toEqual(monthFilter({
           gte: new Date(Date.UTC(2028, 1, 1)),
           lt: new Date(Date.UTC(2028, 2, 1)),
-        });
+        }));
       });
 
       describe('approvedAllMonths (Aprobados de todos los meses)', () => {
@@ -1110,6 +1137,13 @@ describe('DesignBoardService', () => {
                     gte: new Date(Date.UTC(2026, 9, 1)),
                     lt: new Date(Date.UTC(2026, 10, 1)),
                   },
+                },
+                {
+                  sentToModificationAt: {
+                    gte: new Date(Date.UTC(2026, 9, 1)),
+                    lt: new Date(Date.UTC(2026, 10, 1)),
+                  },
+                  column: { isApproved: false },
                 },
                 { column: { isApproved: true } },
               ],
@@ -1133,7 +1167,7 @@ describe('DesignBoardService', () => {
           await service.listRequests(MANAGER, { approvedAllMonths: true });
 
           const call = prisma.designRequest.findMany.mock.calls[0][0];
-          const [monthBranch, approvedBranch] = (
+          const [monthBranch, , approvedBranch] = (
             call.where.AND as Array<{ OR: Array<Record<string, unknown>> }>
           )[0].OR;
           const now = new Date();
@@ -1191,11 +1225,10 @@ describe('DesignBoardService', () => {
           await service.listRequests(MANAGER, { month: '2026-10' });
 
           const call = prisma.designRequest.findMany.mock.calls[0][0];
-          expect(call.where.AND).toBeUndefined();
-          expect(call.where.createdAt).toEqual({
+          expect(call.where.AND).toEqual(monthFilter({
             gte: new Date(Date.UTC(2026, 9, 1)),
             lt: new Date(Date.UTC(2026, 10, 1)),
-          });
+          }));
         });
       });
 
@@ -1206,10 +1239,10 @@ describe('DesignBoardService', () => {
 
         const call = prisma.designRequest.findMany.mock.calls[0][0];
         expect(call.where.createdByUserId).toBe('sales-1');
-        expect(call.where.createdAt).toEqual({
+        expect(call.where.AND).toEqual(monthFilter({
           gte: new Date(Date.UTC(2026, 8, 1)),
           lt: new Date(Date.UTC(2026, 9, 1)),
-        });
+        }));
       });
     });
 
@@ -1701,6 +1734,18 @@ describe('DesignBoardService', () => {
       };
     }
 
+    it('no permite sacar una solicitud de "Aprobados" con el movimiento normal', async () => {
+      prisma.designRequest.findUnique.mockResolvedValue({
+        ...inReviewRequest(),
+        column: COLUMNS[3],
+      });
+
+      await expect(
+        service.move(MANAGER, 'req-1', { direction: 'BACKWARD' }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(tx.designRequest.update).not.toHaveBeenCalled();
+    });
+
     it('forbids SALES from moving cards', async () => {
       await expect(
         service.move(SALES, 'req-1', { direction: 'FORWARD' }),
@@ -1957,6 +2002,133 @@ describe('DesignBoardService', () => {
           expect.any(Date) as Date,
         ),
       );
+    });
+
+    describe('desde "Aprobados"', () => {
+      function approvedRequest(overrides: Record<string, unknown> = {}) {
+        return {
+          ...doneRequest(),
+          column: COLUMNS[3],
+          completedAt: new Date('2026-11-10T10:00:00.000Z'),
+          approvedAt: new Date('2026-11-12T10:00:00.000Z'),
+          archivedAt: null,
+          ...overrides,
+        };
+      }
+
+      beforeEach(() => {
+        businessDaysService.loadHolidaySet.mockResolvedValue(new Set());
+        businessDaysService.computeBusinessDueAt.mockReturnValue(
+          new Date('2026-12-22T13:00:00.000Z'),
+        );
+        tx.designRequest.update.mockResolvedValue({
+          id: 'req-1',
+          columnId: 'col-modification',
+        });
+      });
+
+      it.each([
+        ['la comercial dueña', SALES],
+        ['el jefe de diseño', MANAGER],
+        ['un administrador', ADMIN],
+      ])('%s puede devolverla y se borran las marcas de aprobación', async (_who, user) => {
+        prisma.designRequest.findUnique.mockResolvedValue(approvedRequest());
+
+        await service.sendToModification(user, 'req-1');
+
+        expect(tx.designRequest.update).toHaveBeenCalledTimes(1);
+        expect(tx.designRequest.update).toHaveBeenCalledWith({
+          where: { id: 'req-1' },
+          data: {
+            columnId: 'col-modification',
+            slaBusinessDays: 1,
+            dueAt: new Date('2026-12-22T13:00:00.000Z'),
+            sentToModificationAt: expect.any(Date),
+            overdueLabelAppliedAt: null,
+            completedAt: null,
+            approvedAt: null,
+            approvedViaLabel: false,
+          },
+        });
+        expect(tx.designRequestAttachment.updateMany).toHaveBeenCalledWith({
+          where: {
+            isApprovedVersion: true,
+            OR: [
+              { designRequestId: 'req-1' },
+              { comment: { designRequestId: 'req-1' } },
+            ],
+          },
+          data: { isApprovedVersion: false },
+        });
+        expect(tx.designRequestCategoryAssignment.updateMany).toHaveBeenCalledWith({
+          where: { designRequestId: 'req-1', approved: false },
+          data: { approved: true },
+        });
+        expect(tx.designRequestStatusEvent.create).toHaveBeenCalledWith({
+          data: {
+            designRequestId: 'req-1',
+            fromColumnId: 'col-approved',
+            toColumnId: 'col-modification',
+            direction: 'SENT_TO_MODIFICATION',
+            changedByUserId: user.userId,
+          },
+        });
+      });
+
+      it('cambia la etiqueta del lead de BOCETO_APROBADO a BOCETO_EN_PROCESO', async () => {
+        prisma.designRequest.findUnique.mockResolvedValue(approvedRequest());
+
+        await service.sendToModification(SALES, 'req-1');
+
+        expect(leadsService.setLabel).toHaveBeenCalledWith({
+          accountId: 'account-1',
+          leadId: 'lead-1',
+          label: SYSTEM_LABEL_CODES.BOCETO_EN_PROCESO,
+          changedByUserId: 'sales-1',
+        });
+        expect(leadsService.removeLabel).toHaveBeenCalledWith({
+          accountId: 'account-1',
+          leadId: 'lead-1',
+          label: SYSTEM_LABEL_CODES.BOCETO_APROBADO,
+          changedByUserId: 'sales-1',
+        });
+      });
+
+      it('rechaza una solicitud archivada sin tocar nada', async () => {
+        prisma.designRequest.findUnique.mockResolvedValue(
+          approvedRequest({ archivedAt: new Date('2026-11-20T10:00:00.000Z') }),
+        );
+
+        await expect(service.sendToModification(MANAGER, 'req-1')).rejects.toBeInstanceOf(
+          BadRequestException,
+        );
+        expect(tx.designRequest.update).not.toHaveBeenCalled();
+        expect(leadsService.setLabel).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ['otra comercial', OTHER_SALES],
+        ['un diseñador', DESIGNER],
+      ])('%s no puede devolverla', async (_who, user) => {
+        prisma.designRequest.findUnique.mockResolvedValue(approvedRequest());
+
+        await expect(service.sendToModification(user, 'req-1')).rejects.toBeInstanceOf(
+          ForbiddenException,
+        );
+        expect(tx.designRequest.update).not.toHaveBeenCalled();
+      });
+    });
+
+    it('desde "Terminado" conserva los adjuntos ya marcados como versión aprobada', async () => {
+      prisma.designRequest.findUnique.mockResolvedValue(doneRequest());
+      businessDaysService.loadHolidaySet.mockResolvedValue(new Set());
+      businessDaysService.computeBusinessDueAt.mockReturnValue(new Date('2026-01-13T13:00:00.000Z'));
+      tx.designRequest.update.mockResolvedValue({ id: 'req-1', columnId: 'col-modification' });
+
+      await service.sendToModification(SALES, 'req-1');
+
+      expect(tx.designRequestAttachment.updateMany).not.toHaveBeenCalled();
+      expect(tx.designRequestCategoryAssignment.updateMany).not.toHaveBeenCalled();
     });
 
     it('lets DESIGNER_MANAGER/ADMIN send any request to "Modificación"', async () => {
