@@ -418,9 +418,11 @@ export class AddDesignRequestCommentDto {
 
   // ADR-004 Submódulo 3: adjuntos dentro de un comentario, mismo shape que
   // los adjuntos de la solicitud (reusa CreateDesignRequestAttachmentDto).
+  // 21/dic/2026: 20 como el selector de la SPA y la solicitud (antes 10:
+  // la SPA dejaba elegir 20 y la API rechazaba el comentario).
   @IsOptional()
   @IsArray()
-  @ArrayMaxSize(10)
+  @ArrayMaxSize(20)
   @ValidateNested({ each: true })
   @Type(() => CreateDesignRequestAttachmentDto)
   attachments?: CreateDesignRequestAttachmentDto[];

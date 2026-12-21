@@ -143,7 +143,7 @@ La tarjeta muestra la fecha de creación ("Creado") y la fecha límite ("Vence")
 
 ## Comentarios y actividad nueva
 
-- `POST /requests/:id/comments`: exige texto o al menos un adjunto. Edición y borrado con `PATCH`/`DELETE .../comments/:commentId`. En la SPA, Enter envía y Shift+Enter hace salto de línea.
+- `POST /requests/:id/comments`: exige texto o al menos un adjunto; como mucho 20 adjuntos por comentario (hasta el 21/dic/2026 eran 10 y la SPA dejaba elegir 20, así que el comentario se rechazaba). Edición y borrado con `PATCH`/`DELETE .../comments/:commentId`. En la SPA, Enter envía y Shift+Enter hace salto de línea.
 - Indicador de actividad nueva en la tarjeta, **por usuario**: se enciende si otra persona comentó o editó la solicitud (título, instrucciones, país, tipo o categorías; campos `lastEditedAt`/`lastEditedByUserId`) después de la última vez que ese usuario abrió el detalle. Abrir el detalle lo apaga.
 
 ## Reenviar al lead

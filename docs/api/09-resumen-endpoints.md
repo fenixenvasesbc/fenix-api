@@ -194,7 +194,7 @@ Ver doc 17 para el detalle funcional completo (columnas, SLA, roles, reportes).
 | `POST` | `/design-board/requests/:id/pause` | `ADMIN`, `DESIGNER_MANAGER` | Pausar el plazo. |
 | `POST` | `/design-board/requests/:id/resume` | `ADMIN`, `DESIGNER_MANAGER` | Reanudar el plazo. |
 | `POST` | `/design-board/requests/:id/archive` | `ADMIN`, `DESIGNER_MANAGER` | Archivar desde "Aprobados" ("Marcar como hecho"). |
-| `POST` | `/design-board/requests/:id/comments` | Todos los roles del módulo | Comentar (con adjuntos opcionales). |
+| `POST` | `/design-board/requests/:id/comments` | Todos los roles del módulo | Comentar (con hasta 20 adjuntos opcionales). |
 | `PATCH`/`DELETE` | `/design-board/requests/:id/comments/:commentId` | Todos los roles del módulo | Editar/borrar comentario propio. |
 | `DELETE` | `/design-board/requests/:id/attachments/:attachmentId` | Todos los roles del módulo | Borrar adjunto. |
 | `PATCH` | `/design-board/requests/:id/attachments/:attachmentId/approved-version` | `ADMIN`, `SALES` | Marcar el adjunto como versión aprobada (requisito para aprobar). |
