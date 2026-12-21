@@ -11,12 +11,14 @@ import { normalizeLeadName } from '../../common/utils/lead-name';
 import { YCloudOutboundAcceptedDto } from './dto/ycloud-outbound-accepted.dto';
 import { YCloudInboundReceivedDto } from './dto/ycloud-inbound-received.dto';
 import { AcquisitionTouchService } from '../acquisition/acquisition-touch.service';
+import { SendFailureService } from '../acquisition/send-failure.service';
 
 @Injectable()
 export class EventsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly acquisitionTouches: AcquisitionTouchService,
+    private readonly sendFailures: SendFailureService,
   ) {}
 
   // -------------------------
@@ -242,6 +244,13 @@ export class EventsService {
       templateName: body.template?.name,
       occurredAt: providerCreateTime ?? new Date(),
       externalMessageId: body.id,
+    });
+    // 21/dic/2026: si ese dia hubo un aviso de fallo al mismo numero desde
+    // esta cuenta (reintento que ahora sale bien), deja de contar. Nunca lanza.
+    await this.sendFailures.resolveForAccepted({
+      accountId: account.id,
+      phoneE164: body.to,
+      occurredAt: providerCreateTime ?? new Date(),
     });
 
     const msgData: Prisma.MessageCreateInput = {

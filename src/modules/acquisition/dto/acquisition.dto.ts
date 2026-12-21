@@ -211,3 +211,109 @@ export class UpdateMetaAdsSettingsDto {
   @IsBoolean()
   syncEnabled?: boolean;
 }
+
+// ---------------------------------------------------------------------------
+// 21/dic/2026: entradas de n8n (X-API-Key). Contrato versionado en
+// docs/api/20-flujos-n8n-captacion.md. Solo totales y, en los fallos, el
+// telefono para la huella (Fenix no lo guarda en claro).
+// ---------------------------------------------------------------------------
+
+export const DISTRIBUTION_SCHEMA_VERSION = 1;
+
+export class DistributionItemDto {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(80)
+  salesRep: string;
+
+  /** LANDING, LANDING FRANCIA, LANDING ITALIA, LANDING SUIZA... */
+  @IsString()
+  @MinLength(1)
+  @MaxLength(80)
+  segment: string;
+
+  @IsInt()
+  @Min(0)
+  @Max(100000)
+  count: number;
+}
+
+export class IngestDistributionDto {
+  @IsInt()
+  @IsIn([DISTRIBUTION_SCHEMA_VERSION])
+  schemaVersion: number;
+
+  /** Dia del reparto (Europe/Madrid), YYYY-MM-DD */
+  @Matches(DATE_KEY)
+  date: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  executionId?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(100000)
+  unassigned?: number;
+
+  @IsArray()
+  @ArrayMaxSize(500)
+  @ValidateNested({ each: true })
+  @Type(() => DistributionItemDto)
+  items: DistributionItemDto[];
+}
+
+export class IngestSendFailureDto {
+  @IsInt()
+  @IsIn([DISTRIBUTION_SCHEMA_VERSION])
+  schemaVersion: number;
+
+  /** Numero del comercial que intento el envio (from), E.164 */
+  @IsString()
+  @MinLength(5)
+  @MaxLength(30)
+  from: string;
+
+  /** Telefono del lead (formateado si se pudo). Solo para la huella. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  to?: string;
+
+  /** Plantilla que se intento enviar (vacia si la campaña no tiene plantilla) */
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  template?: string;
+
+  /** Campaña / Producto de la hoja (p. ej. /landing-combo) */
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  campaign?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  reason?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  errorCode?: string;
+
+  /** ISO; por defecto, el momento de recepcion */
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}T/)
+  occurredAt?: string;
+}
+
+export class DistributionQueryDto {
+  @Matches(DATE_KEY)
+  from: string;
+
+  @Matches(DATE_KEY)
+  to: string;
+}

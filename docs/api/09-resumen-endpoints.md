@@ -225,6 +225,10 @@ Detalle en [Atribución de captación y ROI semanal de campañas](./19-atribucio
 | `GET`/`PATCH` | `/acquisition/settings` | `ADMIN`, `SUPPORT` / `SUPPORT` | Etiqueta de presupuesto enviado. |
 | `GET` | `/acquisition/report` | `ADMIN`, `SUPPORT`, `MARKETING` | Embudo por mes, semana (martes–lunes) o día, por familia o país, con desvío y sobrecoste frente al objetivo. |
 | `GET` | `/acquisition/report/conversion-lag` | `ADMIN`, `SUPPORT`, `MARKETING` | Tiempos de conversión y madurez. |
+| `GET` | `/acquisition/distribution?from&to` | `ADMIN`, `SUPPORT`, `MARKETING` | Reparto de leads de n8n por comercial y segmento (LANDING, LANDING FRANCIA…), días sin reparto recibido. |
+| `GET` | `/acquisition/distribution/control?from&to` | `SUPPORT` | Control por día: repartidos = contactados + fallidos. |
+| `POST` | `/acquisition/ingest/distribution` | n8n (`X-API-Key`) | Totales del reparto del día. Reenviar el mismo día sustituye. |
+| `POST` | `/acquisition/ingest/send-failure` | n8n (`X-API-Key`) | Envío de captación rechazado por YCloud. |
 | `GET`/`PATCH` | `/acquisition/meta/settings` | `ADMIN`, `SUPPORT` / `SUPPORT` | Configuración de Meta Ads (cuenta publicitaria; el token no se expone). |
 | `GET` | `/acquisition/meta/campaigns` | `ADMIN`, `SUPPORT` | Campañas de Meta con estado efectivo y vínculo a familia. |
 | `POST`/`PATCH`/`DELETE` | `/acquisition/meta/campaigns[/:id]` | `SUPPORT` | Vincular campañas de Meta a familias. |

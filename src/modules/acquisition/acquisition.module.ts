@@ -2,10 +2,14 @@ import { HttpModule } from '@nestjs/axios';
 import { Module } from '@nestjs/common';
 import { CredentialsModule } from '../credentials/credentials.module';
 import { AcquisitionCatalogService } from './acquisition-catalog.service';
+import { AcquisitionAlertMailService } from './acquisition-alert-mail.service';
 import { AcquisitionController } from './acquisition.controller';
+import { AcquisitionIngestController } from './acquisition-ingest.controller';
 import { AcquisitionReportService } from './acquisition-report.service';
 import { AcquisitionSpendService } from './acquisition-spend.service';
 import { AcquisitionTouchService } from './acquisition-touch.service';
+import { LeadDistributionService } from './lead-distribution.service';
+import { SendFailureService } from './send-failure.service';
 import { MetaAdsCatalogService } from './meta-ads-catalog.service';
 import { MetaAdsSettingsService } from './meta-ads-settings.service';
 import { MetaAdsSyncService } from './meta-ads-sync.service';
@@ -17,7 +21,7 @@ import { MetaAdsSyncService } from './meta-ads-sync.service';
 // de System User con la misma pieza que ya usan las credenciales de YCloud.
 @Module({
   imports: [HttpModule, CredentialsModule],
-  controllers: [AcquisitionController],
+  controllers: [AcquisitionController, AcquisitionIngestController],
   providers: [
     AcquisitionCatalogService,
     AcquisitionReportService,
@@ -26,8 +30,13 @@ import { MetaAdsSyncService } from './meta-ads-sync.service';
     MetaAdsCatalogService,
     MetaAdsSettingsService,
     MetaAdsSyncService,
+    // 21/dic/2026: reparto de leads, fallidos de envio y control diario
+    LeadDistributionService,
+    SendFailureService,
+    AcquisitionAlertMailService,
   ],
   // ADR-011: AcquisitionReportService para el asistente de datos.
-  exports: [AcquisitionTouchService, AcquisitionReportService],
+  // SendFailureService: EventsService anula fallos al recibir el envio correcto.
+  exports: [AcquisitionTouchService, AcquisitionReportService, SendFailureService],
 })
 export class AcquisitionModule {}

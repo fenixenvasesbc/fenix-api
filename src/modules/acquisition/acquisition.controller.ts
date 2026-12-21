@@ -19,11 +19,13 @@ import { ParseEntityIdPipe } from './parse-entity-id.pipe';
 import { AcquisitionCatalogService } from './acquisition-catalog.service';
 import { AcquisitionReportService } from './acquisition-report.service';
 import { AcquisitionSpendService } from './acquisition-spend.service';
+import { LeadDistributionService } from './lead-distribution.service';
 import { MetaAdsCatalogService } from './meta-ads-catalog.service';
 import { MetaAdsSettingsService } from './meta-ads-settings.service';
 import { MetaAdsSyncService } from './meta-ads-sync.service';
 import {
   AcquisitionReportQueryDto,
+  DistributionQueryDto,
   CreateInvestmentFamilyDto,
   CreateAcquisitionTemplateDto,
   CreateMetaCampaignMappingDto,
@@ -56,6 +58,7 @@ export class AcquisitionController {
     private readonly metaCatalog: MetaAdsCatalogService,
     private readonly metaSettings: MetaAdsSettingsService,
     private readonly metaSync: MetaAdsSyncService,
+    private readonly distribution: LeadDistributionService,
   ) {}
 
   // ---- Catalogo -----------------------------------------------------------
@@ -152,6 +155,23 @@ export class AcquisitionController {
   @Get('report/conversion-lag')
   conversionLag(@Query() query: AcquisitionReportQueryDto) {
     return this.reports.getConversionLag(query);
+  }
+
+  /** 21/dic/2026: reparto de leads de n8n por comercial y segmento. */
+  @Roles(Role.ADMIN, Role.MARKETING)
+  @Get('distribution')
+  getDistribution(@Query() query: DistributionQueryDto) {
+    return this.distribution.getDistribution(query.from, query.to);
+  }
+
+  /**
+   * 21/dic/2026: control repartidos = contactados + fallidos por dia. Solo
+   * SUPPORT (es una herramienta de soporte, no se ve en el panel de ADMIN).
+   */
+  @Roles(Role.SUPPORT)
+  @Get('distribution/control')
+  getDistributionControl(@Query() query: DistributionQueryDto) {
+    return this.distribution.getControl(query.from, query.to);
   }
 
   // ---- ADR-009: integracion con Meta Ads (catalogo, ajustes, sync) -----------

@@ -98,9 +98,60 @@ Consecuencias para conciliar con el Excel:
 - **Diferencias "Excel > Fenix"** en un día: buscar en la pestaña de cada comercial de "Envío Plantillas" las filas de ese día (`Fecha`) con la campaña en cuestión y **`Estado = Fallido`**. La columna `Error` dice el motivo.
 - **Desfase de un día entre el Excel y Fenix** (más un día, menos al siguiente): el envío no puede salir otro día por el filtro de fecha, así que la causa está en cómo se asigna la fecha en el Excel de estadísticas, no en n8n ni en Fenix.
 
-## 4. Riesgos y mejoras posibles (no aplicadas)
+## 4. Riesgos y mejoras posibles
+
+La parte de Fenix de los avisos (sección 5) está hecha desde el 21/dic/2026; faltan los cambios en n8n.
 
 - `Post Fenix` sin `onError`: un fallo de Fenix corta el resto de envíos del comercial ese día. Con `continueRegularOutput` y registrando el error en la hoja, se aislaría cada lead.
 - Los rechazos inmediatos de YCloud no llegan a Fenix: no hay rastro en el CRM de leads repartidos que no se pudieron contactar. Se podría enviar a Fenix un evento de "fallo de envío" para que aparezcan en el reporte de captación.
 - `Filter By Date` con fecha UTC: los envíos fallidos o pendientes no se reintentan nunca.
 - DE se formatea con +41 (Suiza) y en el reparto queda `SIN_ASIGNAR` (no hay columnas DE en Config).
+
+## 5. Avisos a Fenix (contrato v1)
+
+Desde el 21/dic/2026 Fenix acepta dos avisos más de n8n, con la misma cabecera `X-API-Key` que `POST /events/outbound/accepted`. Los dos llevan `schemaVersion: 1`; otra versión se rechaza con 400. Uso en Fenix: [19](./19-atribucion-campanas-roi.md#reparto-de-leads-y-fallidos-de-envío-21dic2026).
+
+### `POST /acquisition/ingest/distribution` — al terminar "Reparto Leads"
+
+```json
+{
+  "schemaVersion": 1,
+  "date": "2026-12-21",
+  "executionId": "{{ $execution.id }}",
+  "unassigned": 2,
+  "items": [
+    { "salesRep": "Sofía", "segment": "LANDING", "count": 12 },
+    { "salesRep": "Sofía", "segment": "LANDING FRANCIA", "count": 3 }
+  ]
+}
+```
+
+- `date`: día del reparto en hora de España. Volver a enviar el mismo día **sustituye** los totales (respuesta `replaced: true`).
+- `segment`: el de la tabla CAMPAÑA × comercial (LANDING incluye tartas). Un segmento nuevo aparece como columna nueva.
+- Solo totales: ningún dato de leads.
+
+### `POST /acquisition/ingest/send-failure` — rama de error de cada comercial
+
+```json
+{
+  "schemaVersion": 1,
+  "from": "+34645730616",
+  "to": "+34611111111",
+  "template": "cajas_pizza_es",
+  "campaign": "/landing-pizza",
+  "reason": "Either 'to' or 'recipient' must be provided",
+  "errorCode": "PARAM_MISSING"
+}
+```
+
+- `from` (obligatorio): número del comercial. `to`: el teléfono formateado si se pudo, si no el de la hoja; Fenix solo guarda su huella. `template` vacía si la campaña no está en "Plantillas" (va a "Sin familia asignada" con `campaign`).
+- `occurredAt` (opcional, ISO): por defecto, el momento de recepción.
+- Repetir el aviso no duplica (respuesta `status: duplicate`).
+
+### Cambios pendientes en n8n
+
+1. "Reparto Leads": tras escribir los totales, un nodo que arme `items` y un HTTP Request a `ingest/distribution`, con reintentos (3, 1 minuto) y `onError: continueRegularOutput`, para no afectar nunca al reparto.
+2. "Envio Plantillas 2026": un subflujo "Avisar fallo a Fenix" llamado desde la rama de error de cada ramal, tras "Update Error row in sheet", con los mismos reintentos y `continueRegularOutput`.
+3. Proteger "Post Fenix" con reintentos y `continueRegularOutput` (hoy un fallo corta los envíos restantes de esa comercial).
+4. Probar con datos fijados en el nodo, nunca ejecutando el reparto real.
+5. Configurar `ACQUISITION_ALERT_EMAILS` en el `.env` del servidor para el correo del control.

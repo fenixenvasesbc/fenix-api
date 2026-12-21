@@ -287,6 +287,7 @@ Todos los `@Cron` (excepto alertas por labels, que ya tenía su propio resumen) 
 | `design-request-sla` | minuto 15 de cada hora | `found`, `labeled`, `failed` |
 | `media-cleanup` | 03:00 diario | `inspected`, `deleted`, `failed` |
 | `session-refresh` | 06:00 diario | Revoca las sesiones activas (doc 02). |
+| `lead-distribution-control` | 12:45 L-V | `distributed`, `contacted`, `failedSends`, `difference`, `alerted`. Si el día no cuadra o no llegó el reparto, avisa por correo a `ACQUISITION_ALERT_EMAILS` (doc 19). |
 | `meta-ads-sync` | 06:00 y 11:00 diario | `synced`, `unmapped`, `statusSynced`, `statusFailed`... (doc 19). También se lanza al abrir Campañas / ROI y con el botón "Sincronizar con Meta". |
 | Alertas por etiquetas | 07:00 diario | Resumen propio (doc 03). |
 
@@ -355,6 +356,7 @@ Los crons corren dentro del proceso API (`fenix_api`). Cada despliegue reinicia 
 | 09:30 L–V | Mensajes por etiqueta | Ese día no se envían. Se pueden lanzar a mano con `run-label-message-rules` (doc 06), que **envía mensajes reales**. |
 | :15 de cada hora | SLA de bocetos | Se recupera a la hora siguiente. |
 | 11:00 | Sincronización con Meta | Se recupera al abrir el panel de ROI o con el botón. |
+| 12:45 L–V | Control del reparto de leads | Ese día no llega el correo a soporte; el control se puede consultar en Campañas / ROI (SUPPORT). |
 
 **Cómo comprobarlo antes de hacer push** (solo lectura):
 

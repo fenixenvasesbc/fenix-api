@@ -1904,3 +1904,56 @@ model CampaignDailySpend {
   @@unique([mappingId, date])
   @@index([date])
 }
+
+// 21/dic/2026: reparto diario de leads de n8n ("Reparto Leads"). Solo
+// totales: cuantos leads se asignaron a cada comercial por segmento
+// (LANDING, LANDING FRANCIA...). Una fila por dia: si el reparto se vuelve a
+// ejecutar ese dia, sustituye a la anterior (runs cuenta las recepciones).
+model LeadDistributionDay {
+  id            String   @id @default(uuid())
+  date          DateTime @unique @db.Date
+  executionId   String?
+  schemaVersion Int      @default(1)
+  unassigned    Int      @default(0)
+  runs          Int      @default(1)
+  receivedAt    DateTime @default(now())
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  items LeadDistributionItem[]
+}
+
+model LeadDistributionItem {
+  id       String              @id @default(uuid())
+  dayId    String
+  day      LeadDistributionDay @relation(fields: [dayId], references: [id], onDelete: Cascade)
+  salesRep String
+  segment  String
+  count    Int
+
+  @@unique([dayId, salesRep, segment])
+}
+
+// 21/dic/2026: envio de plantilla de captacion que YCloud rechazo al
+// momento (n8n "Envio Plantillas 2026", rama de error). Cuenta como fallido
+// en la familia de su plantilla. Del lead solo se guarda una huella HMAC del
+// telefono, para no duplicar y para anular el fallo si un reintento del
+// mismo dia sale bien (resolvedAt).
+model OutboundSendFailure {
+  id           String    @id @default(uuid())
+  dedupeKey    String    @unique
+  date         DateTime  @db.Date
+  occurredAt   DateTime
+  accountId    String?
+  fromPhone    String
+  phoneHash    String?
+  templateName String?
+  campaign     String?
+  reason       String?
+  errorCode    String?
+  resolvedAt   DateTime?
+  createdAt    DateTime  @default(now())
+
+  @@index([date])
+  @@index([accountId, phoneHash, date])
+}

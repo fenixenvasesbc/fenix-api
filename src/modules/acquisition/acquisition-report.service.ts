@@ -59,6 +59,8 @@ type Acc = {
   // con mensajes sin objetivo). La base es ese coste esperado, para el desvio.
   overspendCents: number | null;
   overspendBaseCents: number;
+  // Envios rechazados por YCloud (aviso de n8n, 21/dic/2026)
+  failed: number;
 };
 
 // Fila del analisis de tiempos: TODA primera solicitud BOCETO de un lead,
@@ -186,6 +188,10 @@ export class AcquisitionReportService {
     const quoteRows = settings.quoteLabelCode
       ? await this.loadQuotes(settings.quoteLabelCode, range.start, range.end)
       : [];
+    const [failureRows, failuresTrackedFrom] = await Promise.all([
+      this.loadFailures(calendarDays[0], toDay),
+      this.failuresTrackedFrom(),
+    ]);
 
     const cells = new Map<string, Map<string, Acc>>();
     const cell = (familyKey: string, period: string): Acc | null => {
@@ -241,6 +247,12 @@ export class AcquisitionReportService {
     for (const r of quoteRows) {
       const c = cell(r.familyId ?? UNASSIGNED_KEY, periodOf(madridDateKey(r.touchAt)));
       if (c) c.quotes += 1;
+    }
+    // Fallidos: familia de la plantilla que se intento enviar (sin plantilla o
+    // plantilla fuera del catalogo -> "Sin familia asignada").
+    for (const r of failureRows) {
+      const c = cell(r.familyId ?? UNASSIGNED_KEY, periodOf(toKey(r.day)));
+      if (c) c.failed += r.n;
     }
 
     // Inversion diaria (todos los dias naturales) y respaldo del objetivo
@@ -326,6 +338,10 @@ export class AcquisitionReportService {
     for (const row of rows) row.periods.forEach((p, i) => addInto(totals[i], p));
 
     const today = madridDateKey(new Date());
+    const periodEnd = (p: string) =>
+      granularity === 'week' ? addDays(p, 6) : granularity === 'month' ? monthEndOf(p) : p;
+    const tracked = periods.map((p) => failuresTrackedFrom !== null && periodEnd(p) >= failuresTrackedFrom);
+    const anyTracked = tracked.some(Boolean);
     return {
       granularity,
       from: fromDay,
@@ -345,10 +361,14 @@ export class AcquisitionReportService {
         name: r.name,
         country: r.country,
         active: r.active,
-        periods: r.periods.map(finalize),
-        totals: finalize(sumAcc(r.periods)),
+        periods: r.periods.map((p, i) => finalize(p, tracked[i])),
+        totals: finalize(sumAcc(r.periods), anyTracked),
       })),
-      totals: { periods: totals.map(finalize), totals: finalize(sumAcc(totals)) },
+      totals: {
+        periods: totals.map((p, i) => finalize(p, tracked[i])),
+        totals: finalize(sumAcc(totals), anyTracked),
+      },
+      failuresTrackedFrom,
     };
   }
 
@@ -610,6 +630,32 @@ export class AcquisitionReportService {
    * Primera asignacion de la etiqueta de presupuesto de cada lead, atribuida
    * al ultimo toque de captacion anterior a ella (mismo criterio que bocetos).
    */
+  /** Fallidos sin anular por dia y familia (21/dic/2026). */
+  private async loadFailures(fromDay: string, toDay: string) {
+    const rows = await this.prisma.$queryRaw<{ day: Date; familyId: string | null; n: number }[]>(Prisma.sql`
+      -- acquisition:failures
+      SELECT sf."date" AS "day", tp."familyId" AS "familyId", COUNT(*)::int AS "n"
+      FROM "OutboundSendFailure" sf
+      LEFT JOIN "AcquisitionTemplate" tp ON tp."templateName" = sf."templateName"
+      WHERE sf."resolvedAt" IS NULL AND sf."date" >= ${fromDay}::date AND sf."date" <= ${toDay}::date
+      GROUP BY sf."date", tp."familyId"
+    `);
+    return rows.map((r) => ({ ...r, n: Number(r.n) }));
+  }
+
+  /**
+   * Desde cuando se cuentan los fallidos: el primer dia con reparto o con un
+   * aviso de fallo recibido de n8n. Antes, la columna es null.
+   */
+  private async failuresTrackedFrom(): Promise<string | null> {
+    const [dist, fail] = await Promise.all([
+      this.prisma.leadDistributionDay.aggregate({ _min: { date: true } }),
+      this.prisma.outboundSendFailure.aggregate({ _min: { date: true } }),
+    ]);
+    const dates = [dist._min.date, fail._min.date].filter((d): d is Date => d instanceof Date).map(toKey);
+    return dates.length ? dates.sort()[0] : null;
+  }
+
   private async loadQuotes(labelCode: string, start: Date, end: Date) {
     return this.prisma.$queryRaw<{ leadId: string; touchAt: Date; familyId: string | null }[]>(Prisma.sql`
       -- acquisition:quotes
@@ -716,6 +762,7 @@ function emptyAcc(key: string): Acc {
     targetDays: 0,
     overspendCents: null,
     overspendBaseCents: 0,
+    failed: 0,
   };
 }
 
@@ -745,6 +792,7 @@ function addInto(target: Acc, source: Acc) {
   target.targetLeads += source.targetLeads;
   target.targetDaySum += source.targetDaySum;
   target.targetDays += source.targetDays;
+  target.failed += source.failed;
   if (source.overspendCents !== null) {
     target.overspendCents = (target.overspendCents ?? 0) + source.overspendCents;
     target.overspendBaseCents += source.overspendBaseCents;
@@ -757,8 +805,12 @@ function sumAcc(list: Acc[]): Acc {
   return total;
 }
 
-/** Celda publica: objetivo de €/mensaje ya resuelto (en centimos). */
-function finalize(acc: Acc) {
+/**
+ * Celda publica: objetivo de €/mensaje ya resuelto (en centimos).
+ * `failedTracked`: el periodo cae (al menos en parte) desde que n8n avisa de
+ * los fallos; antes, `failed` es null (no 0: no se sabe).
+ */
+function finalize(acc: Acc, failedTracked = false) {
   const targetCentsPerLead =
     acc.targetLeads > 0
       ? Math.round(acc.targetCostCents / acc.targetLeads)
@@ -779,6 +831,7 @@ function finalize(acc: Acc) {
       acc.overspendCents !== null && acc.overspendBaseCents > 0
         ? Math.round((acc.overspendCents / acc.overspendBaseCents) * 10000) / 10000
         : null,
+    failed: failedTracked ? acc.failed : null,
   };
 }
 

@@ -87,7 +87,7 @@ El catálogo es exclusivo de SUPPORT: la herencia de roles SUPPORT→ADMIN es un
 
 ### Reporte por periodo
 
-`periods[]` = `{ key, start, end, status }` (en `day`, el lunes tiene `start` = sábado). Cada fila (familia, país o "Sin familia asignada") trae por periodo `leads`, `quotes`, `bocetos`, `approved`, `spendCents` (`null` = sin inversión cargada, distinto de 0) `targetCentsPerLead`, `overspendCents` (sobrecoste en céntimos) y `deviationRatio` (desvío, 0.25 = +25 %), más `totals`. `quoteLabel` = etiqueta usada para los presupuestos (`null` = no configurada, `quotes` = 0). Familias inactivas solo aparecen si tienen datos.
+`periods[]` = `{ key, start, end, status }` (en `day`, el lunes tiene `start` = sábado). Cada fila (familia, país o "Sin familia asignada") trae por periodo `leads`, `quotes`, `bocetos`, `approved`, `spendCents` (`null` = sin inversión cargada, distinto de 0) `targetCentsPerLead`, `overspendCents` (sobrecoste en céntimos), `deviationRatio` (desvío, 0.25 = +25 %) y `failed` (envíos rechazados, ver abajo), más `totals`. `failuresTrackedFrom` = primer día con datos de n8n (reparto o fallo); los periodos anteriores traen `failed: null`. `quoteLabel` = etiqueta usada para los presupuestos (`null` = no configurada, `quotes` = 0). Familias inactivas solo aparecen si tienen datos.
 
 Estado de cada periodo:
 
@@ -116,7 +116,7 @@ Primera respuesta: el primer mensaje entrante anterior al boceto y, si el lead t
 
 ## UI (Fenix-SPA)
 
-- **Dashboard > Campañas / ROI** (ADMIN y SUPPORT; MARKETING en lectura, sin el diálogo de objetivos y sin el resto del Dashboard): botones Mensual (por defecto, mes en curso, evolución de 3/6/12 meses) / Semanal / Diaria y flechas por mes o semana (martes–lunes). Al abrirla pide la sincronización con Meta (`meta/refresh`), recarga el reporte si hubo datos nuevos y muestra la hora de la última sincronización. Las familias sin inversión ni actividad (mensajes, presupuestos, bocetos, aprobados) en el periodo elegido se ocultan en el detalle y en la evolución; reaparecen al ir a un periodo en el que sí la tuvieron. Resumen del periodo (inversión total, mensajes, €/mensaje frente al objetivo, presupuestos, bocetos, aprobados); detalle por familia o país con mensajes, inversión, €/mensaje (rojo/verde), objetivo, desvío y sobrecoste (rojo por encima del objetivo, verde por debajo), presupuestos, % msg→presupuesto, bocetos, % msg→boceto, €/boceto, aprobados, % boceto→aprobado y €/aprobado; evolución por semana o día de la métrica elegida; diálogo "Objetivos" (objetivo €/mensaje por familia a partir de una fecha, precargado; solo se guarda lo que cambia; la inversión ya no se edita, viene de Meta); tiempos de conversión.
+- **Dashboard > Campañas / ROI** (ADMIN y SUPPORT; MARKETING en lectura, sin el diálogo de objetivos y sin el resto del Dashboard): botones Mensual (por defecto, mes en curso, evolución de 3/6/12 meses) / Semanal / Diaria y flechas por mes o semana (martes–lunes). Al abrirla pide la sincronización con Meta (`meta/refresh`), recarga el reporte si hubo datos nuevos y muestra la hora de la última sincronización. Las familias sin inversión ni actividad (mensajes, presupuestos, bocetos, aprobados) en el periodo elegido se ocultan en el detalle y en la evolución; reaparecen al ir a un periodo en el que sí la tuvieron. Resumen del periodo (inversión total, mensajes, €/mensaje frente al objetivo, presupuestos, bocetos, aprobados); detalle por familia o país con mensajes, fallidos, inversión, €/mensaje (rojo/verde), objetivo, desvío y sobrecoste (rojo por encima del objetivo, verde por debajo), presupuestos, % msg→presupuesto, bocetos, % msg→boceto, €/boceto, aprobados, % boceto→aprobado y €/aprobado; evolución por semana o día de la métrica elegida; diálogo "Objetivos" (objetivo €/mensaje por familia a partir de una fecha, precargado; solo se guarda lo que cambia; la inversión ya no se edita, viene de Meta); tiempos de conversión.
 - **Botón "Sincronizar con Meta"** en Campañas / ROI (ADMIN, MARKETING; 16/dic/2026): `POST /acquisition/meta/refresh?force=true`, trae ya la inversión y el estado de las campañas (como mucho una vez por minuto) y recarga el reporte.
 - **Configuración > Campañas y familias > Campañas de Meta** (solo SUPPORT, 15/dic/2026): lista de campañas de Meta asociadas con su estado en Meta, cambio de familia y quitar (solo sin gasto sincronizado); botón "Asociar campaña de Meta" que lista las campañas de la cuenta (`GET /acquisition/meta/account-campaigns`, buscador y "Solo activas") para elegir una y su familia.
 - **Configuración > Campañas y familias** (solo SUPPORT): etiqueta de presupuesto enviado; familias (crear, editar, activar) y equivalencias plantilla → familia (añadir con recuperación del histórico, asignar pendientes, mover, borrar si no tiene datos). Meta Ads (ADR-009): estado de la cuenta/token configurados y botón "Sincronizar ahora".
@@ -279,3 +279,20 @@ del polling ("sigue funcionando por ahora").
 esta fase.** Si en el futuro se implementa, serviría sobre todo para avisar
 de campañas nuevas sin depender de que alguien revise Meta Ads Manager a
 mano — el gasto seguiría viniendo del cron existente.
+
+## Reparto de leads y fallidos de envío (21/dic/2026)
+
+Dos datos nuevos que envía n8n (contrato en [20](./20-flujos-n8n-captacion.md#5-avisos-a-fenix-contrato-v1)). Del lead no se guarda nada en claro.
+
+| Dato | Origen | Regla |
+|---|---|---|
+| Reparto | "Reparto Leads", al terminar | Totales del día por comercial y segmento (LANDING, LANDING FRANCIA, LANDING ITALIA, LANDING SUIZA) y los sin asignar. Una fila por día (`LeadDistributionDay` + `LeadDistributionItem`): **si se vuelve a ejecutar ese día, sustituye** a lo anterior y suma `runs`. |
+| Fallido | "Envio Plantillas 2026", rama de error | Envío que YCloud rechazó al momento (`OutboundSendFailure`). Cuenta en la familia de su **plantilla**, igual que los mensajes; sin plantilla o con plantilla fuera del catálogo va a "Sin familia asignada". Clave única por día, cuenta, huella del teléfono, plantilla y campaña: el mismo aviso repetido no cuenta dos veces. |
+| Fallido anulado | `POST /events/outbound/accepted` | Si ese mismo día llega el envío correcto al mismo número desde la misma cuenta (reintento), el fallo se anula (`resolvedAt`) y deja de contar. También si el envío correcto llegó antes que el aviso. |
+
+- **Huella del teléfono:** HMAC-SHA256 de los dígitos con `N8N_API_KEY` como clave. Solo se compara dentro del mismo día, así que rotar la clave no afecta.
+- **Columna Fallidos** (detalle del ROI, junto a Mensajes): `failed` por familia y periodo; `—` antes del primer dato de n8n.
+- **Tabla del reparto** (`GET /acquisition/distribution`, antes de "Tiempos de conversión"): comercial × segmento del periodo elegido, con totales, sin asignar y `missingDays` (días de envío con contactos de n8n pero sin reparto, contados desde el primer reparto recibido).
+- **Control** (`GET /acquisition/distribution/control`, solo SUPPORT; también en el panel): por día, `repartidos − contactados − fallidos`. `OK` si da 0, `MISMATCH` si no, `MISSING_DISTRIBUTION` si hubo contactos y no llegó el reparto. Contactados = leads distintos con toque de captación ese día. Por país: segmento → país (LANDING = España, tartas incluidas) y familia de la plantilla → país.
+- **Aviso:** cron `lead-distribution-control` a las 12:45 L–V (tras el último ramal de envío). Si el día no cuadra, correo a `ACQUISITION_ALERT_EMAILS` (separados por comas) con el SMTP de la recuperación de contraseña. Sin esa variable, solo queda en el log.
+- Una diferencia positiva suele ser un envío que salió pero no llegó a Fenix ("Post Fenix" falló y se cortaron los envíos de esa comercial) o un teléfono repetido en el reparto.

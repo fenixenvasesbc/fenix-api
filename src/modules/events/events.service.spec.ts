@@ -2,6 +2,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { EventsService } from './events.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AcquisitionTouchService } from '../acquisition/acquisition-touch.service';
+import { SendFailureService } from '../acquisition/send-failure.service';
 
 describe('EventsService', () => {
   let service: EventsService;
@@ -11,6 +12,7 @@ describe('EventsService', () => {
     message: { create: jest.fn(), findUnique: jest.fn() },
   };
   const acquisitionTouches = { recordTouch: jest.fn() };
+  const sendFailures = { resolveForAccepted: jest.fn() };
 
   beforeEach(async () => {
     jest.resetAllMocks();
@@ -19,6 +21,7 @@ describe('EventsService', () => {
         EventsService,
         { provide: PrismaService, useValue: prisma },
         { provide: AcquisitionTouchService, useValue: acquisitionTouches },
+        { provide: SendFailureService, useValue: sendFailures },
       ],
     }).compile();
 
@@ -57,6 +60,17 @@ describe('EventsService', () => {
         externalMessageId: 'ycloud-msg-1',
       });
       expect(prisma.message.create).toHaveBeenCalled();
+    });
+
+    // 21/dic/2026: un envio correcto anula el aviso de fallo del mismo dia
+    it('pide anular los fallos de ese dia al mismo numero desde la misma cuenta', async () => {
+      await service.registerOutboundAccepted(baseBody as any);
+
+      expect(sendFailures.resolveForAccepted).toHaveBeenCalledWith({
+        accountId: 'acc-1',
+        phoneE164: '+34611111111',
+        occurredAt: new Date('2026-11-23T09:00:00.000Z'),
+      });
     });
 
     it('sin plantilla delega igual (el servicio lo ignora) y el mensaje se guarda', async () => {

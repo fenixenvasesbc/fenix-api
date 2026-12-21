@@ -28,6 +28,11 @@ describe('AcquisitionReportService (ADR-007)', () => {
   let quoteLabelCode: string | null;
   // Gasto real de Meta (CampaignDailySpend). Vacio = aun no hay datos de Meta.
   let metaRows: { date: Date; spendCents: number; mapping: { familyId: string } }[];
+  // 21/dic/2026: fallidos (ya agrupados por dia y familia, como la consulta)
+  // y primer dia recibido de n8n (reparto o fallo): antes, failed = null.
+  let failureRows: { day: Date; familyId: string | null; n: number }[];
+  let firstDistributionDay: Date | null;
+  let firstFailureDay: Date | null;
 
   const prisma = {
     investmentFamily: { findMany: jest.fn(), count: jest.fn() },
@@ -36,6 +41,8 @@ describe('AcquisitionReportService (ADR-007)', () => {
     acquisitionSettings: { findUnique: jest.fn(), upsert: jest.fn() },
     leadLabelDefinition: { findUnique: jest.fn(), count: jest.fn() },
     campaignDailySpend: { aggregate: jest.fn(), findMany: jest.fn() },
+    leadDistributionDay: { aggregate: jest.fn() },
+    outboundSendFailure: { aggregate: jest.fn() },
     $queryRaw: jest.fn(),
     $transaction: jest.fn(),
   };
@@ -67,6 +74,11 @@ describe('AcquisitionReportService (ADR-007)', () => {
     targets = [];
     quoteLabelCode = 'presupuesto-enviado';
     metaRows = [];
+    failureRows = [];
+    firstDistributionDay = null;
+    firstFailureDay = null;
+    prisma.leadDistributionDay.aggregate.mockImplementation(async () => ({ _min: { date: firstDistributionDay } }));
+    prisma.outboundSendFailure.aggregate.mockImplementation(async () => ({ _min: { date: firstFailureDay } }));
     // El primer dia con datos se calcula sobre TODA la tabla (metaRows hace
     // de tabla completa); findMany aplica el rango pedido como haria Prisma.
     prisma.campaignDailySpend.aggregate.mockImplementation(async () => ({
@@ -91,6 +103,7 @@ describe('AcquisitionReportService (ADR-007)', () => {
       if (sql.sql.includes('SELECT DISTINCT t."leadId"')) return touchRows;
       if (sql.sql.includes('acquisition:quotes')) return quoteRows;
       if (sql.sql.includes('acquisition:timings')) return timingRows;
+      if (sql.sql.includes('acquisition:failures')) return failureRows;
       return attributedRows;
     });
     service = new AcquisitionReportService(prisma as any, new AcquisitionSpendService(prisma as any));
@@ -217,6 +230,8 @@ describe('AcquisitionReportService (ADR-007)', () => {
         // 3 mensajes x 30 € = 90 € esperados; se invirtieron 70 €
         overspendCents: -2000,
         deviationRatio: -0.2222,
+        // sin datos de n8n todavia: no se sabe (null, no 0)
+        failed: null,
       });
       expect(report.quoteLabel).toEqual(expect.objectContaining({ name: 'Presupuesto enviado' }));
       expect(report.totals.totals).toEqual(expect.objectContaining({ leads: 3, spendCents: 7000 }));
@@ -268,6 +283,59 @@ describe('AcquisitionReportService (ADR-007)', () => {
       const fr = report.rows.find((r) => r.key === 'FR')!;
       expect(es.periods[0]).toEqual(expect.objectContaining({ leads: 2, spendCents: 7000, targetCentsPerLead: 2000 }));
       expect(fr.periods[0]).toEqual(expect.objectContaining({ leads: 0, spendCents: 3500 }));
+    });
+
+    // 21/dic/2026: columna Fallidos (avisos de n8n de envios rechazados).
+    describe('fallidos', () => {
+      it('suma los fallidos de cada dia en la familia de su plantilla y en el total', async () => {
+        firstDistributionDay = d('2026-11-17');
+        failureRows = [
+          { day: d('2026-11-17'), familyId: 'f-pizza', n: 2 },
+          { day: d('2026-11-20'), familyId: 'f-pizza', n: 1 },
+          { day: d('2026-11-18'), familyId: 'f-pizza-fr', n: 1 },
+        ];
+        const report = await service.getReport({ from: '2026-11-17', to: '2026-11-23' });
+        expect(report.rows.find((r) => r.key === 'f-pizza')!.periods[0].failed).toBe(3);
+        expect(report.rows.find((r) => r.key === 'f-pizza-fr')!.periods[0].failed).toBe(1);
+        expect(report.totals.periods[0].failed).toBe(4);
+        expect(report.totals.totals.failed).toBe(4);
+        expect(report.failuresTrackedFrom).toBe('2026-11-17');
+      });
+
+      it('sin plantilla o con plantilla fuera del catalogo va a "Sin familia asignada"', async () => {
+        firstFailureDay = d('2026-11-18');
+        failureRows = [{ day: d('2026-11-18'), familyId: null, n: 2 }];
+        const report = await service.getReport({ from: '2026-11-17', to: '2026-11-23' });
+        const unassigned = report.rows.find((r) => r.key === UNASSIGNED_KEY)!;
+        expect(unassigned.periods[0].failed).toBe(2);
+        expect(report.totals.totals.failed).toBe(2);
+      });
+
+      it('antes del primer dato de n8n es null; desde ahi 0 si no hubo fallos', async () => {
+        firstDistributionDay = d('2026-11-24');
+        const report = await service.getReport({ from: '2026-11-10', to: '2026-11-24' });
+        expect(report.periods.map((p) => p.key)).toEqual(['2026-11-10', '2026-11-17', '2026-11-24']);
+        const pizza = report.rows.find((r) => r.key === 'f-pizza')!;
+        expect(pizza.periods.map((p) => p.failed)).toEqual([null, null, 0]);
+        expect(pizza.totals.failed).toBe(0);
+      });
+
+      it('sin ningun dato de n8n todo es null', async () => {
+        const report = await service.getReport({ from: '2026-11-17', to: '2026-11-23' });
+        expect(report.totals.totals.failed).toBeNull();
+        expect(report.failuresTrackedFrom).toBeNull();
+      });
+
+      it('en la vista por pais se suman las familias del pais', async () => {
+        firstDistributionDay = d('2026-11-17');
+        failureRows = [
+          { day: d('2026-11-17'), familyId: 'f-pizza', n: 1 },
+          { day: d('2026-11-17'), familyId: 'f-old', n: 2 },
+        ];
+        const report = await service.getReport({ from: '2026-11-17', to: '2026-11-23', groupBy: 'country' });
+        expect(report.rows.find((r) => r.key === 'ES')!.periods[0].failed).toBe(3);
+        expect(report.rows.find((r) => r.key === 'FR')!.periods[0].failed).toBe(0);
+      });
     });
 
     // 21/dic/2026: Desvio y Sobrecoste de cada familia frente a su objetivo.

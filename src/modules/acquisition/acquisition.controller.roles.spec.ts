@@ -51,6 +51,20 @@ describe('AcquisitionController: permisos del rol MARKETING', () => {
     expect(() => canActivate('listMetaAccountCampaigns', Role.MARKETING)).toThrow(ForbiddenException);
   });
 
+  // 21/dic/2026: reparto de leads (panel) y control (solo soporte)
+  it('el reparto lo leen ADMIN, SUPPORT y MARKETING; SALES no', () => {
+    expect(canActivate('getDistribution', Role.ADMIN)).toBe(true);
+    expect(canActivate('getDistribution', Role.SUPPORT)).toBe(true);
+    expect(canActivate('getDistribution', Role.MARKETING)).toBe(true);
+    expect(() => canActivate('getDistribution', Role.SALES)).toThrow(ForbiddenException);
+  });
+
+  it('el control del reparto es solo para SUPPORT', () => {
+    expect(canActivate('getDistributionControl', Role.SUPPORT)).toBe(true);
+    expect(() => canActivate('getDistributionControl', Role.ADMIN)).toThrow(ForbiddenException);
+    expect(() => canActivate('getDistributionControl', Role.MARKETING)).toThrow(ForbiddenException);
+  });
+
   it('SALES sigue sin poder leer el reporte', () => {
     expect(() => canActivate('report', Role.SALES)).toThrow(ForbiddenException);
   });

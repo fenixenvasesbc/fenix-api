@@ -297,6 +297,7 @@ function withRoiMetrics(acc: {
   targetCentsPerLead: number | null;
   overspendCents?: number | null;
   deviationRatio?: number | null;
+  failed?: number | null;
 }) {
   const eur = (cents: number | null) => (cents === null ? null : Math.round(cents) / 100);
   const per = (count: number) =>
@@ -305,6 +306,8 @@ function withRoiMetrics(acc: {
     periodo: acc.key,
     inversionEur: eur(acc.spendCents),
     leads: acc.leads,
+    // envios rechazados por YCloud (21/dic/2026); null = aun sin datos
+    leadsFallidos: acc.failed ?? null,
     bocetos: acc.bocetos,
     bocetosAprobados: acc.approved,
     presupuestos: acc.quotes,
