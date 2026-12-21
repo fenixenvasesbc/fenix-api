@@ -100,7 +100,7 @@ Consecuencias para conciliar con el Excel:
 
 ## 4. Riesgos y mejoras posibles
 
-La parte de Fenix de los avisos (sección 5) está hecha desde el 21/dic/2026; faltan los cambios en n8n.
+Los avisos a Fenix (sección 5) están activos desde el 21/dic/2026, en Fenix y en n8n.
 
 - `Post Fenix` sin `onError`: un fallo de Fenix corta el resto de envíos del comercial ese día. Con `continueRegularOutput` y registrando el error en la hoja, se aislaría cada lead.
 - Los rechazos inmediatos de YCloud no llegan a Fenix: no hay rastro en el CRM de leads repartidos que no se pudieron contactar. Se podría enviar a Fenix un evento de "fallo de envío" para que aparezcan en el reporte de captación.
@@ -148,10 +148,16 @@ Desde el 21/dic/2026 Fenix acepta dos avisos más de n8n, con la misma cabecera 
 - `occurredAt` (opcional, ISO): por defecto, el momento de recepción.
 - Repetir el aviso no duplica (respuesta `status: duplicate`).
 
-### Cambios pendientes en n8n
+### Cambios aplicados en n8n (21/dic/2026)
 
-1. "Reparto Leads": tras escribir los totales, un nodo que arme `items` y un HTTP Request a `ingest/distribution`, con reintentos (3, 1 minuto) y `onError: continueRegularOutput`, para no afectar nunca al reparto.
-2. "Envio Plantillas 2026": un subflujo "Avisar fallo a Fenix" llamado desde la rama de error de cada ramal, tras "Update Error row in sheet", con los mismos reintentos y `continueRegularOutput`.
-3. Proteger "Post Fenix" con reintentos y `continueRegularOutput` (hoy un fallo corta los envíos restantes de esa comercial).
-4. Probar con datos fijados en el nodo, nunca ejecutando el reparto real.
-5. Configurar `ACQUISITION_ALERT_EMAILS` en el `.env` del servidor para el correo del control.
+| Flujo | Cambio |
+|---|---|
+| "Reparto Leads" | `UpdateTotalsByComercia` → "Totales para Fenix" (Code, arma el aviso v1 con la tabla CAMPAÑA × comercial; SIN ASIGNAR va a `unassigned`) → "Enviar reparto a Fenix" (HTTP, credencial `Fenix-key`, 3 reintentos, `continueRegularOutput`). Va en paralelo a la escritura en la hoja "Totales". |
+| "Avisar fallo a Fenix" (`0wEpw6kAHj8pGOkp`) | Subflujo nuevo: entradas `from`, `to`, `template`, `campaign`, `reason`, `errorCode` → POST a `ingest/send-failure` (3 reintentos, `continueRegularOutput`). Recorta los textos a los límites del contrato. |
+| "Envio Plantillas 2026" | En cada ramal: `Parse Error` → "Avisar fallo a Fenix (comercial)" (Execute Sub-workflow sin esperar), en paralelo a "Update Error row in sheet". `to` = teléfono formateado o el de la hoja; `errorCode` sale del mensaje de YCloud. |
+| "Envio Plantillas 2026" | "Post Fenix": 3 reintentos y `continueRegularOutput`: un fallo de Fenix ya no corta los envíos de esa comercial (lo detecta el control). |
+| "Envio Plantillas 2026" | "Update row in sheet": `MessageId` y `Estado` salen de la respuesta de YCloud (`Edit Fields`); antes leían la respuesta de Fenix, que no los trae, y quedaban vacíos (el ramal de Sofía ya estaba bien). |
+
+- Copia previa de los dos flujos: `backups/n8n/2026-12-21-antes-de-avisos-fenix/` (fuera de los repos) y el historial de versiones de n8n.
+- Probado con datos fijados (sin reparto ni envíos reales, sin llamar a Fenix). La primera prueba real es el reparto siguiente.
+- Pendiente: `ACQUISITION_ALERT_EMAILS` en el `.env` del servidor para el correo del control.
