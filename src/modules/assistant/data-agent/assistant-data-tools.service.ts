@@ -295,6 +295,8 @@ function withRoiMetrics(acc: {
   quotes: number;
   spendCents: number | null;
   targetCentsPerLead: number | null;
+  overspendCents?: number | null;
+  deviationRatio?: number | null;
 }) {
   const eur = (cents: number | null) => (cents === null ? null : Math.round(cents) / 100);
   const per = (count: number) =>
@@ -310,6 +312,9 @@ function withRoiMetrics(acc: {
     costePorBocetoEur: per(acc.bocetos),
     costePorBocetoAprobadoEur: per(acc.approved),
     objetivoCostePorLeadEur: eur(acc.targetCentsPerLead),
+    // inversion menos mensajes x objetivo (21/dic/2026)
+    sobrecosteEur: eur(acc.overspendCents ?? null),
+    desvioObjetivoPct: acc.deviationRatio == null ? null : Number((acc.deviationRatio * 100).toFixed(1)),
     tasaBocetoPorLeadPct: acc.leads ? Number(((acc.bocetos / acc.leads) * 100).toFixed(1)) : null,
     tasaAprobacionBocetoPct: acc.bocetos ? Number(((acc.approved / acc.bocetos) * 100).toFixed(1)) : null,
   };

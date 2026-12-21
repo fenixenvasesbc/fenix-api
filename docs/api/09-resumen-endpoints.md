@@ -223,7 +223,7 @@ Detalle en [Atribución de captación y ROI semanal de campañas](./19-atribucio
 | `PATCH`/`DELETE` | `/acquisition/templates/:id` | `SUPPORT` | Mover/asignar familia; borrar si no tiene toques. |
 | `GET`/`PUT` | `/acquisition/spend` | `ADMIN`, `SUPPORT` | Objetivo €/mensaje por familia (vigente desde una fecha). La inversión diaria manual sigue en la API, pero la SPA ya no la edita: viene de Meta. |
 | `GET`/`PATCH` | `/acquisition/settings` | `ADMIN`, `SUPPORT` / `SUPPORT` | Etiqueta de presupuesto enviado. |
-| `GET` | `/acquisition/report` | `ADMIN`, `SUPPORT`, `MARKETING` | Embudo por mes, semana (martes–lunes) o día, por familia o país. |
+| `GET` | `/acquisition/report` | `ADMIN`, `SUPPORT`, `MARKETING` | Embudo por mes, semana (martes–lunes) o día, por familia o país, con desvío y sobrecoste frente al objetivo. |
 | `GET` | `/acquisition/report/conversion-lag` | `ADMIN`, `SUPPORT`, `MARKETING` | Tiempos de conversión y madurez. |
 | `GET`/`PATCH` | `/acquisition/meta/settings` | `ADMIN`, `SUPPORT` / `SUPPORT` | Configuración de Meta Ads (cuenta publicitaria; el token no se expone). |
 | `GET` | `/acquisition/meta/campaigns` | `ADMIN`, `SUPPORT` | Campañas de Meta con estado efectivo y vínculo a familia. |

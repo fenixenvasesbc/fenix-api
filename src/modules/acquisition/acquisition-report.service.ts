@@ -54,6 +54,11 @@ type Acc = {
   // Respaldo sin leads: media de los objetivos diarios vigentes
   targetDaySum: number;
   targetDays: number;
+  // Sobrecoste (21/dic/2026): inversion menos lo que habria costado pagar
+  // cada mensaje al objetivo. null si no se puede comparar (sin inversion o
+  // con mensajes sin objetivo). La base es ese coste esperado, para el desvio.
+  overspendCents: number | null;
+  overspendBaseCents: number;
 };
 
 // Fila del analisis de tiempos: TODA primera solicitud BOCETO de un lead,
@@ -260,6 +265,13 @@ export class AcquisitionReportService {
           c.targetDays += 1;
         }
       }
+    }
+
+    // Sobrecoste de cada familia y periodo; las agrupaciones (pais, total,
+    // varios periodos) suman los de sus familias.
+    for (const [famKey, perPeriod] of cells) {
+      if (famKey === UNASSIGNED_KEY) continue;
+      for (const c of perPeriod.values()) setOverspend(c);
     }
 
     type Row = {
@@ -702,7 +714,25 @@ function emptyAcc(key: string): Acc {
     targetLeads: 0,
     targetDaySum: 0,
     targetDays: 0,
+    overspendCents: null,
+    overspendBaseCents: 0,
   };
+}
+
+/**
+ * Sobrecoste de una celda de familia: inversion real menos el coste esperado
+ * (objetivo vigente el dia de entrada de cada mensaje). Con inversion y sin
+ * mensajes, todo lo invertido es sobrecoste (si la familia tenia objetivo).
+ */
+function setOverspend(c: Acc) {
+  if (c.spendCents === null) return;
+  if (c.leads > 0 && c.targetLeads === c.leads) {
+    c.overspendCents = c.spendCents - c.targetCostCents;
+    c.overspendBaseCents = c.targetCostCents;
+  } else if (c.leads === 0 && c.spendCents > 0 && c.targetDays > 0) {
+    c.overspendCents = c.spendCents;
+    c.overspendBaseCents = 0;
+  }
 }
 
 function addInto(target: Acc, source: Acc) {
@@ -715,6 +745,10 @@ function addInto(target: Acc, source: Acc) {
   target.targetLeads += source.targetLeads;
   target.targetDaySum += source.targetDaySum;
   target.targetDays += source.targetDays;
+  if (source.overspendCents !== null) {
+    target.overspendCents = (target.overspendCents ?? 0) + source.overspendCents;
+    target.overspendBaseCents += source.overspendBaseCents;
+  }
 }
 
 function sumAcc(list: Acc[]): Acc {
@@ -739,6 +773,12 @@ function finalize(acc: Acc) {
     quotes: acc.quotes,
     spendCents: acc.spendCents,
     targetCentsPerLead,
+    overspendCents: acc.overspendCents,
+    // Desvio del €/mensaje real frente al objetivo (0.25 = un 25 % por encima)
+    deviationRatio:
+      acc.overspendCents !== null && acc.overspendBaseCents > 0
+        ? Math.round((acc.overspendCents / acc.overspendBaseCents) * 10000) / 10000
+        : null,
   };
 }
 

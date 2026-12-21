@@ -214,6 +214,9 @@ describe('AcquisitionReportService (ADR-007)', () => {
         quotes: 1,
         spendCents: 7000,
         targetCentsPerLead: 3000,
+        // 3 mensajes x 30 € = 90 € esperados; se invirtieron 70 €
+        overspendCents: -2000,
+        deviationRatio: -0.2222,
       });
       expect(report.quoteLabel).toEqual(expect.objectContaining({ name: 'Presupuesto enviado' }));
       expect(report.totals.totals).toEqual(expect.objectContaining({ leads: 3, spendCents: 7000 }));
@@ -265,6 +268,84 @@ describe('AcquisitionReportService (ADR-007)', () => {
       const fr = report.rows.find((r) => r.key === 'FR')!;
       expect(es.periods[0]).toEqual(expect.objectContaining({ leads: 2, spendCents: 7000, targetCentsPerLead: 2000 }));
       expect(fr.periods[0]).toEqual(expect.objectContaining({ leads: 0, spendCents: 3500 }));
+    });
+
+    // 21/dic/2026: Desvio y Sobrecoste de cada familia frente a su objetivo.
+    describe('sobrecoste y desvio frente al objetivo', () => {
+      it('sobrecoste = inversion - mensajes x objetivo vigente el dia de cada mensaje; desvio sobre ese coste esperado', async () => {
+        touchRows = [touch('a', '2026-11-17'), touch('b', '2026-11-20')];
+        targets = [target('f-pizza', '2026-11-01', 300), target('f-pizza', '2026-11-19', 200)];
+        rates = [rate('f-pizza', '2026-11-01', 100)]; // 7 dias x 1 € = 7 €
+        const report = await service.getReport({ from: '2026-11-17', to: '2026-11-23' });
+        const cell = report.rows.find((r) => r.key === 'f-pizza')!.periods[0];
+        // esperado 3 € + 2 € = 5 €; real 7 € -> +2 € y +40 %
+        expect(cell.overspendCents).toBe(200);
+        expect(cell.deviationRatio).toBe(0.4);
+      });
+
+      it('por debajo del objetivo da sobrecoste y desvio negativos', async () => {
+        touchRows = [touch('a', '2026-11-17'), touch('b', '2026-11-18'), touch('c', '2026-11-19')];
+        targets = [target('f-pizza', '2026-11-01', 400)];
+        rates = [rate('f-pizza', '2026-11-01', 100)];
+        const cell = (await service.getReport({ from: '2026-11-17', to: '2026-11-23' })).rows.find(
+          (r) => r.key === 'f-pizza',
+        )!.periods[0];
+        expect(cell.overspendCents).toBe(700 - 1200);
+        expect(cell.deviationRatio).toBe(-0.4167);
+      });
+
+      it('con inversion y sin mensajes todo es sobrecoste y el desvio no se puede calcular', async () => {
+        targets = [target('f-pizza', '2026-11-01', 300)];
+        rates = [rate('f-pizza', '2026-11-01', 100)];
+        const cell = (await service.getReport({ from: '2026-11-17', to: '2026-11-23' })).rows.find(
+          (r) => r.key === 'f-pizza',
+        )!.periods[0];
+        expect(cell.overspendCents).toBe(700);
+        expect(cell.deviationRatio).toBeNull();
+      });
+
+      it('sin objetivo, sin inversion o con mensajes sin objetivo no hay sobrecoste (null)', async () => {
+        // f-pizza: el objetivo empieza a mitad de semana -> un mensaje sin objetivo
+        // f-pizza-fr: objetivo y mensajes pero sin inversion
+        touchRows = [touch('a', '2026-11-17'), touch('b', '2026-11-20'), touch('c', '2026-11-18', 'f-pizza-fr')];
+        targets = [target('f-pizza', '2026-11-19', 300), target('f-pizza-fr', '2026-11-01', 300)];
+        rates = [rate('f-pizza', '2026-11-01', 100)];
+        const report = await service.getReport({ from: '2026-11-17', to: '2026-11-23' });
+        for (const key of ['f-pizza', 'f-pizza-fr']) {
+          const cell = report.rows.find((r) => r.key === key)!.periods[0];
+          expect(cell.overspendCents).toBeNull();
+          expect(cell.deviationRatio).toBeNull();
+        }
+        expect(report.totals.totals.overspendCents).toBeNull();
+      });
+
+      it('los totales, el pais y varios periodos suman el sobrecoste de cada familia (sin "Sin familia")', async () => {
+        touchRows = [
+          touch('a', '2026-11-17'), // pizza ES, semana 17
+          touch('b', '2026-11-24'), // pizza ES, semana 24
+          touch('c', '2026-11-18', 'f-pizza-fr'),
+          touch('d', '2026-11-18', null), // sin familia: no cuenta
+        ];
+        targets = [target('f-pizza', '2026-11-01', 500), target('f-pizza-fr', '2026-11-01', 1000)];
+        rates = [rate('f-pizza', '2026-11-01', 100), rate('f-pizza-fr', '2026-11-01', 100)];
+        const report = await service.getReport({ from: '2026-11-17', to: '2026-11-30' });
+        const pizza = report.rows.find((r) => r.key === 'f-pizza')!;
+        // cada semana: 7 € invertidos frente a 5 € esperados
+        expect(pizza.periods.map((p) => p.overspendCents)).toEqual([200, 200]);
+        expect(pizza.totals.overspendCents).toBe(400);
+        expect(pizza.totals.deviationRatio).toBe(0.4);
+        const fr = report.rows.find((r) => r.key === 'f-pizza-fr')!;
+        // semana 17: 7 € frente a 10 €; semana 24: 7 € sin mensajes -> todo sobrecoste
+        expect(fr.periods.map((p) => p.overspendCents)).toEqual([-300, 700]);
+        expect(report.totals.periods[0].overspendCents).toBe(200 - 300);
+        expect(report.totals.periods[0].deviationRatio).toBe(-0.0667); // -3 € / 15 €
+        expect(report.totals.totals.overspendCents).toBe(400 + 400);
+        expect(report.totals.totals.deviationRatio).toBe(0.4); // 8 € / (10 € + 10 €)
+
+        const byCountry = await service.getReport({ from: '2026-11-17', to: '2026-11-30', groupBy: 'country' });
+        expect(byCountry.rows.find((r) => r.key === 'ES')!.totals.overspendCents).toBe(400);
+        expect(byCountry.rows.find((r) => r.key === 'FR')!.totals.overspendCents).toBe(400);
+      });
     });
 
     it('marca como MADURA una semana cuando ya pasaron las semanas de madurez (4 por defecto)', async () => {
