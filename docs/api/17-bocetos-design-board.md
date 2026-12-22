@@ -139,7 +139,7 @@ El tablero filtra por mes de creación (`month=YYYY-MM`, mes en curso por defect
 
 ## Fechas en la tarjeta y el detalle
 
-La tarjeta muestra la fecha de creación ("Creado") y la fecha límite ("Vence") o, si ya está aprobada, la de aprobación ("Aprobado"). El detalle muestra la de creación en "Creado el", junto a la persona que la creó.
+La tarjeta muestra la fecha y hora de creación ("Creado") y la fecha límite ("Vence") o, si ya está aprobada, la de aprobación ("Aprobado"). El detalle muestra la de creación en "Creado el", junto a la persona que la creó. La fecha y hora de creación, también en el buscador rápido, se muestran siempre en horario de Madrid; "Vence" y "Aprobado" usan la zona horaria del navegador.
 
 ## Comentarios y actividad nueva
 
