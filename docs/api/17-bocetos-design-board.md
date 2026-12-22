@@ -81,6 +81,7 @@ Catálogo global `DesignRequestCategory`, separado de las etiquetas de lead: sin
 - `GET /design-request-categories`: cualquier rol del módulo.
 - Alta, edición y borrado: solo `ADMIN`/`SUPPORT` (no `DESIGNER_MANAGER`, que no accede a Configuración). No se puede borrar una categoría asignada a alguna solicitud.
 - `categoryIds` en `POST /design-board/requests` y `PATCH /design-board/requests/:id`: al editar **reemplaza** el conjunto (`[]` las quita todas; omitirlo no cambia nada). Solo ids activos.
+- El formulario de creación de la SPA exige al menos una categoría. La API no lo valida (`categoryIds` sigue siendo opcional) y al editar se pueden quitar todas.
 - Las respuestas devuelven `categories` aplanado, cada una con su `approved`.
 
 ### Aprobación parcial por categoría
@@ -97,6 +98,7 @@ Una solicitud puede quedar aprobada solo en algunas categorías (por ejemplo, el
 - Requiere al menos un adjunto marcado como **versión aprobada** (`isApprovedVersion`), ya marcado antes o enviado en la misma llamada (`approvedAttachmentIds`, que reemplaza el marcado previo). Si no, `BadRequestException`; la SPA oculta el botón y explica qué falta.
 - `PATCH .../attachments/:attachmentId/approved-version` `{ approved }`: marca o desmarca (comercial dueña o `ADMIN`; el jefe de diseño solo consulta). Puede haber varios marcados (por ejemplo frontal y trasera). Vale para adjuntos de la tarjeta o de comentarios.
 - La descarga de la versión aprobada es archivo por archivo, no en zip.
+- El detalle lista los archivos de la versión aprobada ordenados por nombre, con orden numérico (V2 antes que V10).
 
 ### Devolver una solicitud aprobada a modificación
 
