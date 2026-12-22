@@ -160,4 +160,18 @@ Desde el 21/dic/2026 Fenix acepta dos avisos más de n8n, con la misma cabecera 
 
 - Copia previa de los dos flujos: `backups/n8n/2026-12-21-antes-de-avisos-fenix/` (fuera de los repos) y el historial de versiones de n8n.
 - Probado con datos fijados (sin reparto ni envíos reales, sin llamar a Fenix). La primera prueba real es el reparto siguiente.
-- Pendiente: `ACQUISITION_ALERT_EMAILS` en el `.env` del servidor para el correo del control.
+- `ACQUISITION_ALERT_EMAILS` está en el `.env` del servidor desde el 21/dic/2026.
+
+### Arreglo del 22/dic/2026: teléfonos no válidos
+
+El primer día real, 5 envíos fallaron con `PARAM_MISSING` (YCloud recibió el mensaje sin número) y el aviso a Fenix falló también: el teléfono de la hoja llega como número y la entrada `to` del subflujo exige texto, así que n8n marcaba la ejecución como fallida (correo de error). Los envíos al resto de leads sí salieron.
+
+| Cambio (en las 10 ramas) | Detalle |
+|---|---|
+| "Avisar fallo a Fenix (comercial)" | `to`, `template`, `campaign` y `reason` se pasan con `String(...)`. |
+| "Rescatar prefijo (comercial)" | Nodo nuevo tras "Formatear Número". Si no se pudo formatear con las reglas del país de la landing pero el número ya trae un prefijo conocido sin `+` (34, 33, 39, 41, 49, con la longitud de ese país), lo acepta. Caso real: móvil italiano `39…` en una landing española. |
+| "¿Teléfono válido? (comercial)" → "Teléfono no válido (comercial)" | Sin teléfono válido ya no se llama a YCloud: se genera el error `Teléfono no válido (code: INVALID_PHONE): …`, que sigue por `Parse Error` (hoja: Fallido) y avisa a Fenix con `errorCode: INVALID_PHONE`. |
+
+- Los 5 fallos del 22/dic se registraron a mano en Fenix con el mismo endpoint.
+- Copia previa: `backups/n8n/2026-12-22-antes-de-arreglo-telefonos/`.
+- Sin cambiar: los números de otros países (p. ej. México, `52…`) siguen siendo no válidos, y las landings de Alemania usan las reglas de Suiza (`+41`) en "Formatear Número".
