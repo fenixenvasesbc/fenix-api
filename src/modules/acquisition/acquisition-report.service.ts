@@ -337,20 +337,18 @@ export class AcquisitionReportService {
     }
 
     // Ventas a clientes nuevos de cada landing: suma de sus codigos en su pais.
-    // Sin ventas en un mes con datos es 0; antes del primer mes con datos, o en
-    // meses futuros, null.
+    // Solo en los meses en que la landing tuvo inversion o actividad: el panel
+    // oculta las demas y sus ventas no deben sumar en el pais ni en el total.
+    // Sin ventas en un mes con datos es 0; antes del primer mes con datos, null.
     if (sales?.start) {
-      const currentMonth = monthStartOf(madridDateKey(new Date()));
       for (const f of families) {
         if (f.salesFamilyCodes.length === 0) continue;
-        for (const month of periods) {
-          if (month < sales.start || month > currentMonth) continue;
-          const units = f.salesFamilyCodes.reduce(
+        for (const [month, c] of cells.get(f.id) ?? []) {
+          if (month < sales.start || !hasActivity(c)) continue;
+          c.salesUnits = f.salesFamilyCodes.reduce(
             (sum, code) => sum + (sales.byKey.get(`${month}|${f.country}|${code}`) ?? 0),
             0,
           );
-          // Una familia desactivada solo reaparece si vendio algo.
-          if (units !== 0 || f.active || cells.has(f.id)) cell(f.id, month)!.salesUnits = units;
         }
       }
     }
@@ -850,6 +848,11 @@ function setOverspend(c: Acc) {
     c.overspendCents = c.spendCents;
     c.overspendBaseCents = 0;
   }
+}
+
+/** Mismo criterio con el que el panel muestra u oculta una familia. */
+function hasActivity(c: Acc) {
+  return (c.spendCents ?? 0) > 0 || c.leads > 0 || c.quotes > 0 || c.bocetos > 0 || c.approved > 0;
 }
 
 function addInto(target: Acc, source: Acc) {

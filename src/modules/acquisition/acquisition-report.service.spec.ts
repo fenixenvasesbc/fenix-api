@@ -545,6 +545,8 @@ describe('AcquisitionReportService (ADR-007)', () => {
         landing('envio-fr', 'FR', [3, 19, 29]),
         landing('vieja', 'ES', [99], false),
       ]);
+      // Todas con inversion todos los meses, salvo la desactivada
+      rates = ['envio', 'asa', 'envio-fr'].map((id) => rate(id, '2026-01-01', 1000));
     });
 
     it('cada mes muestra solo sus ventas: sumando los codigos de la landing y separando por pais', async () => {
@@ -592,13 +594,13 @@ describe('AcquisitionReportService (ADR-007)', () => {
       expect(report.totals.totals.newCustomerSalesCents).toBe(1_451);
     });
 
-    it('sin datos sincronizados, antes del primer mes o en meses futuros es null', async () => {
+    it('sin datos sincronizados o antes del primer mes es null; un mes con datos y sin ventas es 0', async () => {
       const empty = await service.getReport({ granularity: 'month', from: '2026-11-01', to: '2026-11-01' });
       expect(salesOf(empty, 'envio')).toEqual([null]);
 
       salesRows = [sale('2026-10-01', 3, 1, '1.0000')];
-      const report = await service.getReport({ granularity: 'month', from: '2026-09-01', to: '2026-12-01' });
-      expect(salesOf(report, 'envio')).toEqual([null, 100, 0, null]);
+      const report = await service.getReport({ granularity: 'month', from: '2026-09-01', to: '2026-11-01' });
+      expect(salesOf(report, 'envio')).toEqual([null, 100, 0]);
     });
 
     it('agrupa por pais', async () => {
@@ -613,10 +615,30 @@ describe('AcquisitionReportService (ADR-007)', () => {
       expect(salesOf(report, 'FR')).toEqual([2_000]);
     });
 
-    it('una familia desactivada solo aparece si vendio algo', async () => {
-      salesRows = [sale('2026-11-01', 99, 1, '30.0000')];
+    it('sin inversion ni actividad ese mes no muestra ventas ni las suma en el pais o el total', async () => {
+      rates = [rate('envio', '2026-01-01', 1000), rate('envio-fr', '2026-11-01', 1000)];
+      salesRows = [
+        sale('2026-10-01', 3, 1, '10.0000'),
+        sale('2026-10-01', 3, 2, '20.0000'), // Francia aun no invertia en octubre
+        sale('2026-11-01', 3, 2, '40.0000'),
+        sale('2026-11-01', 99, 1, '30.0000'), // desactivada
+      ];
+      const range = { granularity: 'month' as const, from: '2026-10-01', to: '2026-11-01' };
+      const report = await service.getReport(range);
+      expect(salesOf(report, 'envio-fr')).toEqual([null, 4_000]);
+      expect(salesOf(report, 'vieja')).toBeUndefined();
+      expect(report.totals.periods.map((p) => p.newCustomerSalesCents)).toEqual([1_000, 4_000]);
+
+      const byCountry = await service.getReport({ ...range, groupBy: 'country' });
+      expect(salesOf(byCountry, 'FR')).toEqual([null, 4_000]);
+    });
+
+    it('con mensajes pero sin inversion si muestra sus ventas', async () => {
+      rates = [];
+      touchRows = [touch('a', '2026-11-10', 'envio')];
+      salesRows = [sale('2026-11-01', 3, 1, '10.0000')];
       const report = await service.getReport({ granularity: 'month', from: '2026-11-01', to: '2026-11-01' });
-      expect(salesOf(report, 'vieja')).toEqual([3_000]);
+      expect(salesOf(report, 'envio')).toEqual([1_000]);
     });
 
     it.each(['week', 'day'] as const)('en la vista %s no se consultan', async (granularity) => {
