@@ -28,6 +28,7 @@ Ese endpoint solo lo usa n8n. Los envíos manuales desde Fenix (OutboundService 
 | Inversión | Desde el primer día con gasto sincronizado de Meta (`CampaignDailySpend`, 06/dic/2026): suma del gasto real de las campañas de la familia ese día (sin dato = sin inversión ese día; familias sin campaña en Meta quedan sin inversión). Antes de esa fecha: importe **diario** manual por familia, vigente desde su fecha hasta el siguiente cambio. Ambos cubren todos los días naturales; inversión de un periodo = suma de sus días (el lunes de la vista diaria incluye sábado y domingo). |
 | Objetivo €/mensaje | Por familia, con historial por fecha. Cada lead toma el objetivo vigente el día de su entrada; el del periodo es la media ponderada por mensajes (sin mensajes, la media de los objetivos de sus días de envío). €/mensaje real > objetivo = rojo; ≤ = verde. |
 | Desvío y sobrecoste | Por familia y periodo. **Sobrecoste** = inversión − Σ(objetivo vigente el día de entrada de cada mensaje); negativo = ahorro. **Desvío** = sobrecoste / ese coste objetivo (equivale a €/mensaje real ÷ objetivo − 1). Con inversión y sin mensajes, todo es sobrecoste y el desvío queda vacío. Sin inversión, sin objetivo o con algún mensaje sin objetivo: vacío (`null`). País, totales y varios periodos suman las familias; "Sin familia asignada" no cuenta. |
+| Ventas a clientes nuevos | Solo en `granularity=month`: suma de los importes del mes para los `salesFamilyCodes` de la landing en su país. No están atribuidas a leads ni a campañas. Ver "Ventas a clientes nuevos". |
 | Sin toque previo | Si el lead no tiene ningún toque anterior a su primera BOCETO, no se atribuye. |
 
 Todo se calcula al consultar (sin snapshot): reasignar plantillas, borrar solicitudes o cambiar su tipo se refleja en el histórico.
@@ -36,7 +37,8 @@ Todo se calcula al consultar (sin snapshot): reasignar plantillas, borrar solici
 
 | Modelo | Descripción |
 |---|---|
-| `InvestmentFamily` | Unidad de inversión: `name` único, `country` (`DesignRequestCountry`: ES/FR/IT/DE/CH), `sortOrder`, `active`. |
+| `InvestmentFamily` | Unidad de inversión: `name` único, `country` (`DesignRequestCountry`: ES/FR/IT/DE/CH), `sortOrder`, `active`, `salesFamilyCodes` (códigos del servicio de ventas). |
+| `NewCustomerSale` | Copia de las ventas a clientes nuevos: `month` (día 1), `familyCode`, `countryCode`, `amount` (4 decimales, sin IVA), `syncedAt`. Única por mes, familia y país. |
 | `AcquisitionTemplate` | Plantilla de captación (`templateName` único, tal como en YCloud) → `familyId` (null = pendiente de asignar). `autoCreated` si la registró la captura. |
 | `LeadAcquisitionTouch` | Toque de captación: `leadId`, `templateId`, `templateName`, `occurredAt` (hora del proveedor), `externalMessageId` único (id de YCloud), `source` (`LIVE` \| `BACKFILL` \| `BACKFILL_LEAD`). Append-only. |
 | `FamilySpendRate` | Inversión diaria: `familyId`, `effectiveFrom` (`date`), `dailyAmountCents` (0 = deja de invertir). Único por `(familyId, effectiveFrom)`. Sustituye a `FamilyWeeklySpend` (migración `20261123100000`: importe/7 desde el lunes de cada semana cargada y 0 desde el lunes siguiente si no había más). |
@@ -69,8 +71,8 @@ Se ejecuta en la migración `20261122180000_acquisition_by_template` para las pl
 | Método | Ruta | Roles | Descripción |
 |---|---|---|---|
 | GET | `/acquisition/families` | ADMIN, SUPPORT | Familias con sus plantillas. |
-| POST | `/acquisition/families` | SUPPORT | Crear familia (`name`, `country`, `sortOrder?`). |
-| PATCH | `/acquisition/families/:id` | SUPPORT | Editar nombre, país, orden o `active`. |
+| POST | `/acquisition/families` | SUPPORT | Crear familia (`name`, `country`, `sortOrder?`, `salesFamilyCodes?`). |
+| PATCH | `/acquisition/families/:id` | SUPPORT | Editar nombre, país, orden, `active` o `salesFamilyCodes`. 409 si otra landing del mismo país ya tiene ese código. |
 | GET | `/acquisition/templates` | SUPPORT | Plantillas (pendientes primero) con `touchCount`. |
 | POST | `/acquisition/templates` | SUPPORT | Añadir plantilla (`templateName`, `familyId?`); reconstruye su histórico y devuelve `backfilled`. |
 | PATCH | `/acquisition/templates/:id` | SUPPORT | Asignar/mover familia (`familyId`, `null` = sin familia) o renombrar (solo si no tiene toques). |
@@ -87,7 +89,7 @@ El catálogo es exclusivo de SUPPORT: la herencia de roles SUPPORT→ADMIN es un
 
 ### Reporte por periodo
 
-`periods[]` = `{ key, start, end, status }` (en `day`, el lunes tiene `start` = sábado). Cada fila (familia, país o "Sin familia asignada") trae por periodo `leads`, `quotes`, `bocetos`, `approved`, `spendCents` (`null` = sin inversión cargada, distinto de 0) `targetCentsPerLead`, `overspendCents` (sobrecoste en céntimos), `deviationRatio` (desvío, 0.25 = +25 %) y `failed` (envíos rechazados, ver abajo), más `totals`. `failuresTrackedFrom` = primer día con datos de n8n (reparto o fallo); los periodos anteriores traen `failed: null`. `quoteLabel` = etiqueta usada para los presupuestos (`null` = no configurada, `quotes` = 0). Familias inactivas solo aparecen si tienen datos.
+`periods[]` = `{ key, start, end, status }` (en `day`, el lunes tiene `start` = sábado). Cada fila (familia, país o "Sin familia asignada") trae por periodo `leads`, `quotes`, `bocetos`, `approved`, `spendCents` (`null` = sin inversión cargada, distinto de 0) `targetCentsPerLead`, `overspendCents` (sobrecoste en céntimos), `deviationRatio` (desvío, 0.25 = +25 %) `failed` (envíos rechazados, ver abajo) y `newCustomerSalesCents` (ventas a clientes nuevos; `null` fuera de la vista mensual, sin códigos o sin datos), más `totals`. `failuresTrackedFrom` = primer día con datos de n8n (reparto o fallo); los periodos anteriores traen `failed: null`. `quoteLabel` = etiqueta usada para los presupuestos (`null` = no configurada, `quotes` = 0). Familias inactivas solo aparecen si tienen datos.
 
 Estado de cada periodo:
 
@@ -279,6 +281,30 @@ del polling ("sigue funcionando por ahora").
 esta fase.** Si en el futuro se implementa, serviría sobre todo para avisar
 de campañas nuevas sin depender de que alguien revise Meta Ads Manager a
 mano — el gasto seguiría viniendo del cron existente.
+
+## Ventas a clientes nuevos (23/dic/2026)
+
+Columna "Ventas clientes nuevos" en Campañas / ROI, antes de Presupuestos y solo en la vista mensual. Muestra las ventas del mes elegido.
+
+- **Origen:** `GET https://dante.octaviogarciaorts.es/v1/ventas-nuevas?desde&hasta` (Envases BC Cajas). Importe sin IVA ni envío del primer pedido de cada cliente, por mes, familia y país. Máximo 10 peticiones por minuto y solo desde la IP del servidor.
+- **Clave:** `NEW_CUSTOMER_SALES_API_KEY` en el `.env` del servidor. Sin ella, el job no hace nada. Al cambiarla hay que recrear `fenix_api`.
+- **Copia local:** `NewCustomerSalesSyncService` (cron `new-customer-sales-sync`, cada 3 horas en el minuto 40, y al arrancar si la copia tiene más de 3 horas). Hace una sola petición desde enero del año anterior (mínimo 2026-01) hasta el mes en curso y sustituye lo guardado. Si falla o la respuesta no es válida, se conserva la copia anterior. Abrir el panel no llama al servicio.
+- **Importes:** se suman con 4 decimales y se redondean al final.
+- **Países del servicio:** 1 España, 2 Francia, 3 Italia, 6 Suiza.
+
+| Landing | Códigos |
+|---|---|
+| Caja Envío (ES, FR, IT, CH) | 3 cajas de envío, 19 caja base tapa, 29 caja envío económica |
+| Caja Envío Negra (ES, FR) | 44 caja envío colores |
+| Antigrasa (ES, FR, IT) | 20 papel antigrasa, 37 antigrasa cantidades reducidas |
+| Vasos (ES, FR, IT, CH) | 30 vasos, 33 tapas vasos, 45 vaso cantidad reducida |
+| Pizza (ES, FR, IT) | 6 cajas de pizza |
+| Bolsas de Papel (ES) | 10 bolsa papel AP, 36 bolsas americanas, 43 bolsas papel cantidades altas |
+| Combo (ES, IT) | 21 |
+| Tartas (ES) | 4 |
+| Hamburguesas (ES) | 14 |
+
+CE con Asa no tiene código ("—"): sus ventas están dentro de Caja Envío. Lo que no corresponde a una landing en ese país (clichés, suplementos, calzones…) no se muestra ni suma en el total. Los códigos se cambian en Configuración > Campañas y familias > editar familia; una landing nueva empieza sin ellos.
 
 ## Reparto de leads y fallidos de envío (21/dic/2026)
 

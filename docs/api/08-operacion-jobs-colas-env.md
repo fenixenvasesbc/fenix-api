@@ -289,6 +289,7 @@ Todos los `@Cron` (excepto alertas por labels, que ya tenía su propio resumen) 
 | `session-refresh` | 06:00 diario | Revoca las sesiones activas (doc 02). |
 | `lead-distribution-control` | 12:45 L-V | `distributed`, `contacted`, `failedSends`, `difference`, `alerted`. Si el día no cuadra o no llegó el reparto, avisa por correo a `ACQUISITION_ALERT_EMAILS` (doc 19). |
 | `meta-ads-sync` | 06:00 y 11:00 diario | `synced`, `unmapped`, `statusSynced`, `statusFailed`... (doc 19). También se lanza al abrir Campañas / ROI y con el botón "Sincronizar con Meta". |
+| `new-customer-sales-sync` | minuto 40 cada 3 horas (00:40, 03:40…) | `synced`, `failed`, `disabled` (sin `NEW_CUSTOMER_SALES_API_KEY`). También al arrancar la API si la copia tiene más de 3 horas (doc 19). |
 | Alertas por etiquetas | 07:00 diario | Resumen propio (doc 03). |
 
 - Si `failed>0`, el resumen sale como `WARN`.
@@ -357,6 +358,8 @@ Los crons corren dentro del proceso API (`fenix_api`). Cada despliegue reinicia 
 | :15 de cada hora | SLA de bocetos | Se recupera a la hora siguiente. |
 | 11:00 | Sincronización con Meta | Se recupera al abrir el panel de ROI o con el botón. |
 | 12:45 L–V | Control del reparto de leads | Ese día no llega el correo a soporte; el control se puede consultar en Campañas / ROI (SUPPORT). |
+
+`new-customer-sales-sync` no necesita ventana: si se pierde, la API lo recupera al arrancar.
 
 **Cómo comprobarlo antes de hacer push** (solo lectura):
 

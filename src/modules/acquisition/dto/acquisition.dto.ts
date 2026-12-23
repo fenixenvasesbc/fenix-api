@@ -1,6 +1,7 @@
 import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
+  ArrayUnique,
   IsArray,
   IsBoolean,
   IsEnum,
@@ -39,6 +40,15 @@ export class CreateInvestmentFamilyDto {
   @Type(() => Number)
   @IsInt()
   sortOrder?: number;
+
+  /** Codigos de familia del servicio de ventas a clientes nuevos. */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(50)
+  @ArrayUnique()
+  @IsInt({ each: true })
+  @Min(1, { each: true })
+  salesFamilyCodes?: number[];
 }
 
 export class UpdateInvestmentFamilyDto {
@@ -60,6 +70,15 @@ export class UpdateInvestmentFamilyDto {
   @IsOptional()
   @IsBoolean()
   active?: boolean;
+
+  /** Codigos de familia del servicio de ventas a clientes nuevos. */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(50)
+  @ArrayUnique()
+  @IsInt({ each: true })
+  @Min(1, { each: true })
+  salesFamilyCodes?: number[];
 }
 
 export class CreateAcquisitionTemplateDto {

@@ -35,12 +35,23 @@ export class AcquisitionCatalogService {
     });
   }
 
-  async createFamily(input: { name: string; country: DesignRequestCountry; sortOrder?: number }) {
+  async createFamily(input: {
+    name: string;
+    country: DesignRequestCountry;
+    sortOrder?: number;
+    salesFamilyCodes?: number[];
+  }) {
     const name = input.name.trim();
     if (!name) throw new BadRequestException('El nombre es obligatorio');
+    await this.assertSalesCodesFree(input.country, input.salesFamilyCodes ?? []);
     try {
       return await this.prisma.investmentFamily.create({
-        data: { name, country: input.country, sortOrder: input.sortOrder ?? 0 },
+        data: {
+          name,
+          country: input.country,
+          sortOrder: input.sortOrder ?? 0,
+          salesFamilyCodes: input.salesFamilyCodes ?? [],
+        },
       });
     } catch (e) {
       this.rethrowUnique(e, 'Ya existe una familia con ese nombre');
@@ -49,17 +60,36 @@ export class AcquisitionCatalogService {
 
   async updateFamily(
     id: string,
-    input: { name?: string; country?: DesignRequestCountry; sortOrder?: number; active?: boolean },
+    input: {
+      name?: string;
+      country?: DesignRequestCountry;
+      sortOrder?: number;
+      active?: boolean;
+      salesFamilyCodes?: number[];
+    },
   ) {
-    await this.findFamilyOrThrow(id);
+    const current = await this.findFamilyOrThrow(id);
     const name = input.name?.trim();
     if (input.name !== undefined && !name) {
       throw new BadRequestException('El nombre es obligatorio');
     }
+    if (input.salesFamilyCodes !== undefined || input.country !== undefined) {
+      await this.assertSalesCodesFree(
+        input.country ?? current.country,
+        input.salesFamilyCodes ?? current.salesFamilyCodes,
+        id,
+      );
+    }
     try {
       return await this.prisma.investmentFamily.update({
         where: { id },
-        data: { name, country: input.country, sortOrder: input.sortOrder, active: input.active },
+        data: {
+          name,
+          country: input.country,
+          sortOrder: input.sortOrder,
+          active: input.active,
+          salesFamilyCodes: input.salesFamilyCodes,
+        },
       });
     } catch (e) {
       this.rethrowUnique(e, 'Ya existe una familia con ese nombre');
@@ -165,6 +195,21 @@ export class AcquisitionCatalogService {
       );
     }
     return name;
+  }
+
+  /**
+   * Un codigo de ventas solo puede estar en una landing por pais: en dos, el
+   * mismo importe se contaria dos veces en el total del reporte.
+   */
+  private async assertSalesCodesFree(country: DesignRequestCountry, codes: number[], exceptId?: string) {
+    if (codes.length === 0) return;
+    const other = await this.prisma.investmentFamily.findFirst({
+      where: { country, salesFamilyCodes: { hasSome: codes }, id: exceptId ? { not: exceptId } : undefined },
+      select: { name: true, salesFamilyCodes: true },
+    });
+    if (!other) return;
+    const repeated = codes.filter((code) => other.salesFamilyCodes.includes(code)).join(', ');
+    throw new ConflictException(`El código de ventas ${repeated} ya está en ${other.name}`);
   }
 
   private async findFamilyOrThrow(id: string) {

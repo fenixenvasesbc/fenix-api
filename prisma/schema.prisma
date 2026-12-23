@@ -1745,6 +1745,9 @@ model InvestmentFamily {
   country   DesignRequestCountry
   sortOrder Int                  @default(0)
   active    Boolean              @default(true)
+  // Codigos de familia del servicio de ventas a clientes nuevos que suman en
+  // esta landing, siempre dentro de su pais (23/dic/2026).
+  salesFamilyCodes Int[]         @default([])
   createdAt DateTime             @default(now())
   updatedAt DateTime             @updatedAt
 
@@ -1754,6 +1757,22 @@ model InvestmentFamily {
   metaCampaigns MetaCampaignMapping[]
 
   @@index([active, sortOrder])
+}
+
+// Copia local de las ventas a clientes nuevos (servicio externo, 23/dic/2026):
+// un importe sin IVA por mes, familia de producto y pais. Se sustituye entera
+// en cada sincronizacion (ver NewCustomerSalesSyncService).
+model NewCustomerSale {
+  id          String   @id @default(uuid())
+  month       DateTime @db.Date // dia 1 del mes
+  familyCode  Int
+  familyName  String
+  countryCode Int
+  countryName String
+  amount      Decimal  @db.Decimal(14, 4)
+  syncedAt    DateTime
+
+  @@unique([month, familyCode, countryCode])
 }
 
 // Plantilla de WhatsApp con la que n8n abre una campaña ("cajas_pizza_es").

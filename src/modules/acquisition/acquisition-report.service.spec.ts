@@ -33,6 +33,8 @@ describe('AcquisitionReportService (ADR-007)', () => {
   let failureRows: { day: Date; familyId: string | null; n: number }[];
   let firstDistributionDay: Date | null;
   let firstFailureDay: Date | null;
+  // 23/dic/2026: copia local de las ventas a clientes nuevos (tabla completa)
+  let salesRows: { month: Date; familyCode: number; countryCode: number; amount: string }[];
 
   const prisma = {
     investmentFamily: { findMany: jest.fn(), count: jest.fn() },
@@ -43,6 +45,7 @@ describe('AcquisitionReportService (ADR-007)', () => {
     campaignDailySpend: { aggregate: jest.fn(), findMany: jest.fn() },
     leadDistributionDay: { aggregate: jest.fn() },
     outboundSendFailure: { aggregate: jest.fn() },
+    newCustomerSale: { aggregate: jest.fn(), findMany: jest.fn() },
     $queryRaw: jest.fn(),
     $transaction: jest.fn(),
   };
@@ -77,6 +80,16 @@ describe('AcquisitionReportService (ADR-007)', () => {
     failureRows = [];
     firstDistributionDay = null;
     firstFailureDay = null;
+    salesRows = [];
+    prisma.newCustomerSale.aggregate.mockImplementation(async () => ({
+      _min: {
+        month: salesRows.length ? new Date(Math.min(...salesRows.map((r) => r.month.getTime()))) : null,
+      },
+    }));
+    prisma.newCustomerSale.findMany.mockImplementation(
+      async (args: { where: { month: { gte: Date; lte: Date } } }) =>
+        salesRows.filter((r) => r.month >= args.where.month.gte && r.month <= args.where.month.lte),
+    );
     prisma.leadDistributionDay.aggregate.mockImplementation(async () => ({ _min: { date: firstDistributionDay } }));
     prisma.outboundSendFailure.aggregate.mockImplementation(async () => ({ _min: { date: firstFailureDay } }));
     // El primer dia con datos se calcula sobre TODA la tabla (metaRows hace
@@ -232,6 +245,7 @@ describe('AcquisitionReportService (ADR-007)', () => {
         deviationRatio: -0.2222,
         // sin datos de n8n todavia: no se sabe (null, no 0)
         failed: null,
+        newCustomerSalesCents: null, // solo en la vista mensual
       });
       expect(report.quoteLabel).toEqual(expect.objectContaining({ name: 'Presupuesto enviado' }));
       expect(report.totals.totals).toEqual(expect.objectContaining({ leads: 3, spendCents: 7000 }));
@@ -503,6 +517,113 @@ describe('AcquisitionReportService (ADR-007)', () => {
       await expect(
         service.getReport({ granularity: 'month', from: '2024-01-01', to: '2026-11-01' }),
       ).rejects.toBeInstanceOf(BadRequestException);
+    });
+  });
+
+  describe('ventas a clientes nuevos (23/dic/2026)', () => {
+    const sale = (month: string, familyCode: number, countryCode: number, amount: string) => ({
+      month: d(month),
+      familyCode,
+      countryCode,
+      amount,
+    });
+    const landing = (id: string, country: string, salesFamilyCodes: number[], active = true) => ({
+      id,
+      name: id,
+      country,
+      active,
+      sortOrder: 0,
+      salesFamilyCodes,
+    });
+    const salesOf = (report: Awaited<ReturnType<AcquisitionReportService['getReport']>>, key: string) =>
+      report.rows.find((r) => r.key === key)?.periods.map((p) => p.newCustomerSalesCents);
+
+    beforeEach(() => {
+      prisma.investmentFamily.findMany.mockResolvedValue([
+        landing('envio', 'ES', [3, 19, 29]),
+        landing('asa', 'ES', []),
+        landing('envio-fr', 'FR', [3, 19, 29]),
+        landing('vieja', 'ES', [99], false),
+      ]);
+    });
+
+    it('cada mes muestra solo sus ventas: sumando los codigos de la landing y separando por pais', async () => {
+      salesRows = [
+        sale('2026-10-01', 3, 1, '100.0000'),
+        sale('2026-11-01', 3, 1, '28407.7500'),
+        sale('2026-11-01', 29, 1, '102.0000'),
+        sale('2026-11-01', 19, 1, '99.0000'),
+        sale('2026-11-01', 3, 2, '415.0000'),
+      ];
+      const report = await service.getReport({ granularity: 'month', from: '2026-10-01', to: '2026-11-01' });
+
+      expect(salesOf(report, 'envio')).toEqual([10_000, 2_860_875]);
+      expect(salesOf(report, 'envio-fr')).toEqual([0, 41_500]);
+      expect(report.totals.periods.map((p) => p.newCustomerSalesCents)).toEqual([10_000, 2_902_375]);
+
+      const october = await service.getReport({ granularity: 'month', from: '2026-10-01', to: '2026-10-01' });
+      expect(salesOf(october, 'envio')).toEqual([10_000]);
+    });
+
+    it('deja fuera de filas y total lo que no tiene landing en ese pais, y una landing sin codigos queda en null', async () => {
+      salesRows = [
+        sale('2026-11-01', 3, 1, '50.0000'),
+        sale('2026-11-01', 46, 1, '900.0000'), // cliches: sin landing
+        sale('2026-11-01', 3, 3, '700.0000'), // Italia: sin landing
+        sale('2026-11-01', 3, 77, '600.0000'), // pais desconocido
+      ];
+      const report = await service.getReport({ granularity: 'month', from: '2026-11-01', to: '2026-11-01' });
+
+      expect(salesOf(report, 'asa')).toEqual([null]);
+      expect(report.rows.map((r) => r.key)).toEqual(['envio', 'asa', 'envio-fr']);
+      expect(report.totals.totals.newCustomerSalesCents).toBe(5_000);
+    });
+
+    it('suma antes de redondear y admite importes negativos', async () => {
+      salesRows = [
+        sale('2026-11-01', 3, 1, '10.0040'),
+        sale('2026-11-01', 29, 1, '10.0040'),
+        sale('2026-11-01', 3, 2, '-5.5000'),
+      ];
+      const report = await service.getReport({ granularity: 'month', from: '2026-11-01', to: '2026-11-01' });
+
+      expect(salesOf(report, 'envio')).toEqual([2_001]); // 20,0080 €, no 10,00 + 10,00
+      expect(salesOf(report, 'envio-fr')).toEqual([-550]);
+      expect(report.totals.totals.newCustomerSalesCents).toBe(1_451);
+    });
+
+    it('sin datos sincronizados, antes del primer mes o en meses futuros es null', async () => {
+      const empty = await service.getReport({ granularity: 'month', from: '2026-11-01', to: '2026-11-01' });
+      expect(salesOf(empty, 'envio')).toEqual([null]);
+
+      salesRows = [sale('2026-10-01', 3, 1, '1.0000')];
+      const report = await service.getReport({ granularity: 'month', from: '2026-09-01', to: '2026-12-01' });
+      expect(salesOf(report, 'envio')).toEqual([null, 100, 0, null]);
+    });
+
+    it('agrupa por pais', async () => {
+      salesRows = [sale('2026-11-01', 3, 1, '50.0000'), sale('2026-11-01', 3, 2, '20.0000')];
+      const report = await service.getReport({
+        granularity: 'month',
+        groupBy: 'country',
+        from: '2026-11-01',
+        to: '2026-11-01',
+      });
+      expect(salesOf(report, 'ES')).toEqual([5_000]);
+      expect(salesOf(report, 'FR')).toEqual([2_000]);
+    });
+
+    it('una familia desactivada solo aparece si vendio algo', async () => {
+      salesRows = [sale('2026-11-01', 99, 1, '30.0000')];
+      const report = await service.getReport({ granularity: 'month', from: '2026-11-01', to: '2026-11-01' });
+      expect(salesOf(report, 'vieja')).toEqual([3_000]);
+    });
+
+    it.each(['week', 'day'] as const)('en la vista %s no se consultan', async (granularity) => {
+      salesRows = [sale('2026-11-01', 3, 1, '50.0000')];
+      const report = await service.getReport({ granularity });
+      expect(prisma.newCustomerSale.findMany).not.toHaveBeenCalled();
+      expect(report.totals.totals.newCustomerSalesCents).toBeNull();
     });
   });
 

@@ -37,6 +37,12 @@ const MATURITY_MIN_SAMPLE = 10;
 const MATURITY_FALLBACK_WEEKS = 4;
 const CURVE_MAX_WEEKS = 12;
 
+// Codigos de pais del servicio de ventas a clientes nuevos (23/dic/2026).
+const SALES_COUNTRY: Record<number, DesignRequestCountry> = { 1: 'ES', 2: 'FR', 3: 'IT', 6: 'CH' };
+// El importe llega con 4 decimales: se suma en diezmilesimas de euro y se
+// redondea a centimos al final, para que el total cuadre.
+const SALES_UNITS_PER_EURO = 10_000;
+
 // month (15/dic/2026): meses naturales, todos los dias del mes.
 export type Granularity = 'week' | 'day' | 'month';
 
@@ -61,6 +67,9 @@ type Acc = {
   overspendBaseCents: number;
   // Envios rechazados por YCloud (aviso de n8n, 21/dic/2026)
   failed: number;
+  // Ventas a clientes nuevos, en diezmilesimas de euro (solo vista mensual).
+  // null = landing sin familia de ventas asignada, o mes sin datos.
+  salesUnits: number | null;
 };
 
 // Fila del analisis de tiempos: TODA primera solicitud BOCETO de un lead,
@@ -107,6 +116,9 @@ type AttributedRow = {
  *   esa fecha se siguen usando los importes manuales.
  * - Objetivo €/mensaje: el vigente el dia de entrada de cada lead (media
  *   ponderada por mensajes); sin mensajes, media de los objetivos diarios.
+ * - Ventas a clientes nuevos (23/dic/2026): solo por mes, por los codigos de
+ *   familia de cada landing y su pais. Lo que no corresponde a ninguna landing
+ *   no se incluye. No estan atribuidas a leads ni a campañas.
  * Todo se resuelve al consultar (sin snapshot).
  */
 @Injectable()
@@ -148,6 +160,35 @@ export class AcquisitionReportService {
     };
   }
 
+  /**
+   * Ventas a clientes nuevos de esos meses, por `mes|pais|codigo`. `start` es
+   * el primer mes guardado; null si aun no se ha sincronizado nada.
+   */
+  private async loadNewCustomerSales(months: string[]) {
+    const [first, rows] = await Promise.all([
+      this.prisma.newCustomerSale.aggregate({ _min: { month: true } }),
+      this.prisma.newCustomerSale.findMany({
+        where: {
+          month: {
+            gte: new Date(`${months[0]}T00:00:00Z`),
+            lte: new Date(`${months[months.length - 1]}T00:00:00Z`),
+          },
+        },
+        select: { month: true, familyCode: true, countryCode: true, amount: true },
+      }),
+    ]);
+    const byKey = new Map<string, number>();
+    for (const r of rows) {
+      const country = SALES_COUNTRY[r.countryCode];
+      if (!country) continue;
+      byKey.set(
+        `${toKey(r.month)}|${country}|${r.familyCode}`,
+        Math.round(Number(r.amount) * SALES_UNITS_PER_EURO),
+      );
+    }
+    return { start: first._min.month ? toKey(first._min.month) : null, byKey };
+  }
+
   // ---------------------------------------------------------------------
   // Reporte por periodo (semana martes-lunes o dia de envio)
   // ---------------------------------------------------------------------
@@ -169,7 +210,14 @@ export class AcquisitionReportService {
     const [families, touchRows, attributedRows, settings, schedules, maturity] = await Promise.all([
       this.prisma.investmentFamily.findMany({
         orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
-        select: { id: true, name: true, country: true, active: true, sortOrder: true },
+        select: {
+          id: true,
+          name: true,
+          country: true,
+          active: true,
+          sortOrder: true,
+          salesFamilyCodes: true,
+        },
       }),
       this.prisma.$queryRaw<{ leadId: string; familyId: string | null; day: Date }[]>(Prisma.sql`
         SELECT DISTINCT t."leadId" AS "leadId",
@@ -192,6 +240,8 @@ export class AcquisitionReportService {
       this.loadFailures(calendarDays[0], toDay),
       this.failuresTrackedFrom(),
     ]);
+
+    const sales = granularity === 'month' ? await this.loadNewCustomerSales(periods) : null;
 
     const cells = new Map<string, Map<string, Acc>>();
     const cell = (familyKey: string, period: string): Acc | null => {
@@ -284,6 +334,25 @@ export class AcquisitionReportService {
     for (const [famKey, perPeriod] of cells) {
       if (famKey === UNASSIGNED_KEY) continue;
       for (const c of perPeriod.values()) setOverspend(c);
+    }
+
+    // Ventas a clientes nuevos de cada landing: suma de sus codigos en su pais.
+    // Sin ventas en un mes con datos es 0; antes del primer mes con datos, o en
+    // meses futuros, null.
+    if (sales?.start) {
+      const currentMonth = monthStartOf(madridDateKey(new Date()));
+      for (const f of families) {
+        if (f.salesFamilyCodes.length === 0) continue;
+        for (const month of periods) {
+          if (month < sales.start || month > currentMonth) continue;
+          const units = f.salesFamilyCodes.reduce(
+            (sum, code) => sum + (sales.byKey.get(`${month}|${f.country}|${code}`) ?? 0),
+            0,
+          );
+          // Una familia desactivada solo reaparece si vendio algo.
+          if (units !== 0 || f.active || cells.has(f.id)) cell(f.id, month)!.salesUnits = units;
+        }
+      }
     }
 
     type Row = {
@@ -763,6 +832,7 @@ function emptyAcc(key: string): Acc {
     overspendCents: null,
     overspendBaseCents: 0,
     failed: 0,
+    salesUnits: null,
   };
 }
 
@@ -793,6 +863,7 @@ function addInto(target: Acc, source: Acc) {
   target.targetDaySum += source.targetDaySum;
   target.targetDays += source.targetDays;
   target.failed += source.failed;
+  if (source.salesUnits !== null) target.salesUnits = (target.salesUnits ?? 0) + source.salesUnits;
   if (source.overspendCents !== null) {
     target.overspendCents = (target.overspendCents ?? 0) + source.overspendCents;
     target.overspendBaseCents += source.overspendBaseCents;
@@ -832,6 +903,8 @@ function finalize(acc: Acc, failedTracked = false) {
         ? Math.round((acc.overspendCents / acc.overspendBaseCents) * 10000) / 10000
         : null,
     failed: failedTracked ? acc.failed : null,
+    newCustomerSalesCents:
+      acc.salesUnits === null ? null : Math.round(acc.salesUnits / (SALES_UNITS_PER_EURO / 100)),
   };
 }
 

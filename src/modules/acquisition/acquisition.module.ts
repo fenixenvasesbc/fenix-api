@@ -10,6 +10,7 @@ import { AcquisitionSpendService } from './acquisition-spend.service';
 import { AcquisitionTouchService } from './acquisition-touch.service';
 import { LeadDistributionService } from './lead-distribution.service';
 import { SendFailureService } from './send-failure.service';
+import { NewCustomerSalesSyncService } from './new-customer-sales-sync.service';
 import { MetaAdsCatalogService } from './meta-ads-catalog.service';
 import { MetaAdsSettingsService } from './meta-ads-settings.service';
 import { MetaAdsSyncService } from './meta-ads-sync.service';
@@ -34,6 +35,8 @@ import { MetaAdsSyncService } from './meta-ads-sync.service';
     LeadDistributionService,
     SendFailureService,
     AcquisitionAlertMailService,
+    // 23/dic/2026: ventas a clientes nuevos (servicio externo)
+    NewCustomerSalesSyncService,
   ],
   // ADR-011: AcquisitionReportService para el asistente de datos.
   // SendFailureService: EventsService anula fallos al recibir el envio correcto.
