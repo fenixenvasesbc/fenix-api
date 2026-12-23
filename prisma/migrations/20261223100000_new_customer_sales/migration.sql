@@ -18,14 +18,12 @@ CREATE TABLE "NewCustomerSale" (
 
 CREATE UNIQUE INDEX "NewCustomerSale_month_familyCode_countryCode_key" ON "NewCustomerSale"("month", "familyCode", "countryCode");
 
--- Correspondencia decidida por el usuario. "LANDING CE CON ASA" queda sin
--- codigo: sus ventas ya estan en la familia 3, dentro de Caja Envio.
--- Envio: 3 cajas de envio, 19 caja base tapa, 29 caja envio economica.
-UPDATE "InvestmentFamily" SET "salesFamilyCodes" = ARRAY[3, 19, 29]
+-- Correspondencia decidida por el usuario. "LANDING CE CON ASA" y las de caja
+-- envio negra quedan sin codigo: sus ventas ya estan dentro de Caja Envio.
+-- Envio: 3 cajas de envio, 19 caja base tapa, 29 caja envio economica,
+-- 44 caja envio colores.
+UPDATE "InvestmentFamily" SET "salesFamilyCodes" = ARRAY[3, 19, 29, 44]
 WHERE "name" IN ('LANDING CAJA ENVÍO', 'LANDING CAJA ENVÍO FRANCIA', 'LANDING CAJA ENVIO ITALIA', 'LANDING CAJA ENVÍO SUIZA');
--- Negra: 44 caja envio colores.
-UPDATE "InvestmentFamily" SET "salesFamilyCodes" = ARRAY[44]
-WHERE "name" IN ('LANDING CAJA ENVIO NEGRA', 'LANDING CAJA ENVIO NEGRA FRANCIA');
 -- Antigrasa: 20 papel antigrasa, 37 antigrasa cantidades reducidas.
 UPDATE "InvestmentFamily" SET "salesFamilyCodes" = ARRAY[20, 37]
 WHERE "name" IN ('LANDING ANTIGRASA', 'LANDING ANTIGRASA FRANCIA', 'LANDING ANTIGRASA ITALIA');

@@ -294,8 +294,7 @@ Columna "Ventas clientes nuevos" en Campañas / ROI, antes de Presupuestos y sol
 
 | Landing | Códigos |
 |---|---|
-| Caja Envío (ES, FR, IT, CH) | 3 cajas de envío, 19 caja base tapa, 29 caja envío económica |
-| Caja Envío Negra (ES, FR) | 44 caja envío colores |
+| Caja Envío (ES, FR, IT, CH) | 3 cajas de envío, 19 caja base tapa, 29 caja envío económica, 44 caja envío colores |
 | Antigrasa (ES, FR, IT) | 20 papel antigrasa, 37 antigrasa cantidades reducidas |
 | Vasos (ES, FR, IT, CH) | 30 vasos, 33 tapas vasos, 45 vaso cantidad reducida |
 | Pizza (ES, FR, IT) | 6 cajas de pizza |
@@ -304,7 +303,7 @@ Columna "Ventas clientes nuevos" en Campañas / ROI, antes de Presupuestos y sol
 | Tartas (ES) | 4 |
 | Hamburguesas (ES) | 14 |
 
-CE con Asa no tiene código ("—"): sus ventas están dentro de Caja Envío. Lo que no corresponde a una landing en ese país (clichés, suplementos, calzones…) no se muestra ni suma en el total. Tampoco las ventas de una landing en un mes sin inversión ni actividad, porque su fila está oculta (`newCustomerSalesCents: null`). Los códigos se cambian en Configuración > Campañas y familias > editar familia; una landing nueva empieza sin ellos.
+CE con Asa y Caja Envío Negra no tienen código ("—"): sus ventas están dentro de Caja Envío. Lo que no corresponde a una landing en ese país (clichés, suplementos, calzones…) no se muestra ni suma en el total. Tampoco las ventas de una landing en un mes sin inversión ni actividad, porque su fila está oculta (`newCustomerSalesCents: null`). Los códigos se cambian en Configuración > Campañas y familias > editar familia; una landing nueva empieza sin ellos.
 
 ## Reparto de leads y fallidos de envío (21/dic/2026)
 
